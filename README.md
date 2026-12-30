@@ -2,61 +2,123 @@
 
 Write 32-bit NASM programs in VS Code, run them in the terminal and debug them in OllyDbg.
 
-![Usage](images/usage.gif)
+![Setting the tools folder and debugging a program](images/usage.gif)
 
-## Requirements
+- **Run** a program with `F6` and type its input in the terminal.
+- **Debug** it in OllyDbg with `F5`.
+- **See every error** on its line, with advice for the common ones.
+- **Start quickly** with a template on `F7`.
 
-- Windows. OllyDbg does not run on other systems.
-- The assembly tools: [download ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) and unzip it.
+## Getting started
 
-The first time you run a program, the extension asks for the tools folder. Give it the folder that contains the `nasm` and `ollydbg` folders. You can change it later in the settings, under **Asm: Executable Path**.
+You need Windows. The tools do not run on other systems.
 
-## Usage
+1. [Download ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) and unzip it, for example to `C:\`. It contains NASM, ALINK and OllyDbg.
+2. Create a file with a name like `main.asm`, open it in VS Code and paste this program:
 
-Open an `.asm` or `.nasm` file, then use the keys, the buttons at the top right, or the right-click menu.
+   ```nasm
+   bits 32
+   global start
+
+   extern exit, printf, scanf
+   import exit msvcrt.dll
+   import printf msvcrt.dll
+   import scanf msvcrt.dll
+
+   segment data use32 class=data
+       n        dd 0
+       question db "n = ", 0
+       format   db "%d", 0
+       answer   db "Twice n is %d", 10, 0
+
+   segment code use32 class=code
+   start:
+       push dword question
+       call [printf]
+       add esp, 4
+
+       push dword n
+       push dword format
+       call [scanf]
+       add esp, 4 * 2
+
+       mov eax, [n]
+       add eax, eax
+
+       push eax
+       push dword answer
+       call [printf]
+       add esp, 4 * 2
+
+       push dword 0
+       call [exit]
+   ```
+
+3. Press `F6`. The first time, the extension asks for the tools folder. Type the path of the folder that contains the `nasm` and `ollydbg` folders, for example `C:\asm_tools`.
+4. Type a number in the terminal and press `Enter`.
+
+To change the tools folder later, open the settings and search for **Asm: Executable Path**.
+
+## Commands
+
+They work in `.asm` and `.nasm` files. You can also use the buttons at the top right of the editor, the right-click menu or the Command Palette.
 
 | Command           | Key          | What it does                                               |
 | ----------------- | ------------ | ---------------------------------------------------------- |
-| Debug Code        | `F5`         | Builds the file and opens it in OllyDbg                    |
-| Run Code          | `F6`         | Builds the file and runs it in the terminal                |
-| Assembly Template | `F7`         | Fills the file with a starter program                      |
+| Debug Code        | `F5`         | Saves and builds the file, then opens it in OllyDbg        |
+| Run Code          | `F6`         | Saves and builds the file, then runs it in the terminal    |
+| Assembly Template | `F7`         | Replaces the file with a starter program                   |
 | Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
 
-While you debug, the program has its own black console window for `printf` and `scanf`. OllyDbg pauses the program at the start: press `F9` in OllyDbg to run it, then type in the console.
+The program starts in the folder of its source file, so `fopen` finds the files that are next to it.
+
+## Debugging
+
+`F5` opens OllyDbg and a black console window. The program is paused at `start:`.
+
+| Key in OllyDbg | What it does                                      |
+| -------------- | ------------------------------------------------- |
+| `F8`           | Runs one instruction and steps over calls         |
+| `F7`           | Runs one instruction and steps into calls         |
+| `F2`           | Adds or removes a breakpoint on the selected line |
+| `F9`           | Runs the program until a breakpoint or the end    |
+
+`printf` and `scanf` use the console window, not OllyDbg. When the program waits for input, click the console window, type the value and press `Enter`.
+
+## Errors
 
 Errors and warnings are underlined in the code and listed in the **Problems** panel. The full output of NASM and ALINK is in the **Output** panel, under **Assembly Runner**.
 
+![Two errors in the code and in the Problems panel](images/errors.png)
+
+| Message                                 | What to do                                                                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Add "global start" and a "start:" label | The program must say where it begins. The template on `F7` shows how.                                                                    |
+| Add "import printf msvcrt.dll"          | Every C function needs both `extern` and `import`. If it is your own function, check that the file it is in is included with `%include`. |
+| Close the program: its .exe is in use   | The program is still running. Close it or press `Ctrl+Alt+M`.                                                                            |
+| Save the file as UTF-8 without BOM      | Click **UTF-8 with BOM** at the bottom right of VS Code, then choose **Save with Encoding** and **UTF-8**.                               |
+| Rename the file without diacritics      | NASM cannot open files with letters such as `ș` or `ț` in the name. Folders can have them.                                               |
+
 ## Settings
 
-| Setting                                 | Default | What it does                                          |
-| --------------------------------------- | ------- | ----------------------------------------------------- |
-| `asm.executablePath`                    |         | The assembly tools folder                             |
-| `asm.showTerminalInDebugMode`           | `true`  | Gives the program a console window while you debug it |
-| `asm.showRunCommandInEditorContextMenu` | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu    |
-| `asm.deleteLstFileAfterRun`             | `true`  | Deletes the `.lst` file after running or debugging    |
-| `asm.deleteObjFileAfterRun`             | `true`  | Deletes the `.obj` file after running or debugging    |
-| `asm.deleteExeFileAfterRun`             | `true`  | Deletes the `.exe` file after debugging               |
+| Setting                                 | Default | What it does                                       |
+| --------------------------------------- | ------- | -------------------------------------------------- |
+| `asm.executablePath`                    |         | The assembly tools folder                          |
+| `asm.showTerminalInDebugMode`           | `true`  | Gives the program a console window while you debug |
+| `asm.showRunCommandInEditorContextMenu` | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu |
+| `asm.deleteLstFileAfterRun`             | `true`  | Deletes the `.lst` file after running or debugging |
+| `asm.deleteObjFileAfterRun`             | `true`  | Deletes the `.obj` file after running or debugging |
+| `asm.deleteExeFileAfterRun`             | `true`  | Deletes the `.exe` file after debugging            |
 
-## Common problems
+## Good to know
 
-- **`Unresolved external start`**: the program needs `global start` and a `start:` label where it begins.
-- **`Unresolved external printf`** (or another function): add `import printf msvcrt.dll`.
-- **`UTF-8 with BOM`**: NASM cannot read files with this encoding. Click it at the bottom right of VS Code, choose **Save with Encoding** and then **UTF-8**.
-- **NASM cannot open the file**: rename it without diacritics such as `ș` or `ț`. Folders can have them.
-- **`F5` and `F6` do nothing in the terminal**: if you have your own `terminal.integrated.commandsToSkipShell` setting, add `asm.debug` and `asm.run` to it.
-- **Programs made of several `.asm` files** work only with `%include`. Linking several modules, or assembly with C, is not supported yet.
-- **MASM, TASM and 16-bit DOS programs** do not work. The code must be written for NASM, with `bits 32`.
+- Only 32-bit programs for NASM work. MASM, TASM and 16-bit DOS programs do not.
+- To split a program into several `.asm` files, use `%include`. Linking several modules, or assembly with C, is not supported yet.
+- The extension does not color the code. For that, install any extension for NASM or x86 assembly.
+- If `F5` and `F6` do nothing while the cursor is in the terminal, check your `terminal.integrated.commandsToSkipShell` setting. If you have your own list, add `asm.debug` and `asm.run` to it.
 
-## Development
+## Help
 
-You need Windows and Node.js 22 or newer.
+Found a bug or missing something? [Open an issue](https://github.com/davidgatea/vscode-assebmly-runner/issues) with your code and the text from the **Output** panel.
 
-```sh
-npm install
-set ASM_TOOLS=C:\asm_tools
-npm test
-```
-
-`npm test` checks the code style, builds real programs with NASM and ALINK, and tries the commands in a separate copy of VS Code. Without `ASM_TOOLS`, the tests that need the tools are skipped or fail.
-
-`npm run package` makes the `.vsix` file.
+The [change log](CHANGELOG.md) lists what is new. To work on the extension, read [CONTRIBUTING.md](CONTRIBUTING.md).

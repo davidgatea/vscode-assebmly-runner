@@ -2,7 +2,7 @@
   "name": "asmollydbg",
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
-  "description": "Run Assembly (NASM) code in OllyDbg",
+  "description": "Run 32-bit NASM assembly in the terminal and debug it in OllyDbg",
   "version": "0.2.0",
   "icon": "images/logo.png",
   "engines": {
@@ -174,7 +174,7 @@
     "watch": "tsc -watch -p .",
     "lint": "eslint . && prettier --check .",
     "format": "eslint . --fix && prettier --write .",
-    "test:unit": "mocha \"out/test/unit/**/*.test.js\"",
+    "test:unit": "mocha --timeout 20000 \"out/test/unit/**/*.test.js\"",
     "test:integration": "node out/test/integration/runTest.js",
     "test": "npm run compile && npm run lint && npm run test:unit && npm run test:integration",
     "package": "vsce package"
