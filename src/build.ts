@@ -1,7 +1,15 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, parse } from 'node:path';
-import { parseAlink, parseNasm, type Problem } from './messages';
+import { parseAlink, parseNasm, unresolved, type Problem } from './messages';
+import {
+  declared,
+  findModule,
+  findProgram,
+  linkComments,
+  readSources,
+  type Source,
+} from './modules';
 import { run } from './processes';
 
 export const nasm = join('nasm', 'nasm.exe');
@@ -13,6 +21,8 @@ export interface BuildResult {
   problems: Problem[];
   /** The commands and everything they printed. */
   log: string;
+  /** The files that the program was built from, starting with the one that was asked for. */
+  sources: string[];
 }
 
 /** Tidies a folder path that was typed or pasted: no quotes and no trailing backslash. */
@@ -25,6 +35,17 @@ export function missingTools(root: string, needed = [nasm, alink, ollydbg]): str
   return needed.filter((tool) => !existsSync(join(root, tool)));
 }
 
+/** Finds the tools in a folder that the user chose, or in the one right above or below it. */
+export function findTools(picked: string, needed?: string[]): string | undefined {
+  const below = existsSync(picked) ? readdirSync(picked, { withFileTypes: true }) : [];
+  const folders = below
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => join(picked, name));
+  return [picked, dirname(picked), ...folders].find(
+    (folder) => missingTools(folder, needed).length === 0,
+  );
+}
+
 export function outputFiles(source: string) {
   const { dir, name } = parse(source);
   const base = join(dir, name);
@@ -32,62 +53,145 @@ export function outputFiles(source: string) {
 }
 
 /**
- * Assembles and links one file. NASM and ALINK run inside the folder of the source and only get
+ * Builds the program that starts in `source`. If the linker misses something that another file in the
+ * folder has, that file is built and linked too. NASM and ALINK run inside the folder and only get
  * file names, because they cannot open a path with letters outside the Windows code page (ș, ț).
  */
 export async function build(
   source: string,
   root: string,
-  options: { consoleWindow: boolean },
+  options: {
+    consoleWindow: boolean;
+    /** Called once, before the other files in the folder are read. */
+    saveOthers?: () => Promise<void>;
+  },
 ): Promise<BuildResult> {
   const folder = dirname(source);
-  const files = outputFiles(source);
   // ".\" keeps a name like "-x.asm" or "@x.asm" from being read as an option.
   const local = (file: string) => `.\\${basename(file)}`;
+  const main = { file: source, code: await readFile(source, 'utf8') };
+  const linked: Source[] = [];
+  const problems: Problem[] = [];
   let log = '';
+
+  const result = (ok: boolean) => ({ ok, problems, log, sources: linked.map(({ file }) => file) });
 
   const start = async (tool: string, args: string[]) => {
     const program = join(root, tool);
-    const result = await run(program, args, folder);
-    log += [`> ${[program, ...args].join(' ')}`, result.stdout, result.stderr, ''].join('\n');
-    return result;
+    const { code, stdout, stderr } = await run(program, args, folder);
+    log += [`> ${[program, ...args].join(' ')}`, stdout, stderr, ''].join('\n');
+    return { code, stdout, stderr };
   };
 
-  const assembled = await start(nasm, [
-    '-fobj',
-    local(source),
-    '-o',
-    local(files.obj),
-    '-l',
-    local(files.lst),
-    // NASM needs the backslash at the end.
-    `-I${join(root, 'nasm')}\\`,
-  ]);
-  const problems = parseNasm(assembled.stderr, source);
-  if (assembled.code !== 0) {
-    const explained = explainName(problems, source, assembled.stderr);
-    return { ok: false, problems: await Promise.all(explained.map(explainMark)), log };
+  /** Assembles a file and adds it to the ones to link. */
+  const assemble = async (part: Source): Promise<boolean> => {
+    linked.push(part);
+    const { obj, lst } = outputFiles(part.file);
+    const { code, stderr } = await start(nasm, [
+      '-fobj',
+      local(part.file),
+      '-o',
+      local(obj),
+      '-l',
+      local(lst),
+      // NASM needs the backslash at the end.
+      `-I${join(root, 'nasm')}\\`,
+    ]);
+    const found = parseNasm(stderr, part.file);
+    if (code !== 0) {
+      const explained = explainName(found, part.file, stderr);
+      problems.push(...(await Promise.all(explained.map(explainMark))));
+      return false;
+    }
+    problems.push(...found);
+    if (!existsSync(obj)) {
+      // NASM reads "ă" as "a", so it can build aa.asm when it is asked for ăa.asm.
+      problems.push(badName(part.file));
+      return false;
+    }
+    return true;
+  };
+
+  const link = () =>
+    start(alink, [
+      '-oPE',
+      ...(options.consoleWindow ? ['-subsys', 'console'] : []),
+      '-entry',
+      'start',
+      // Without this, ALINK links "lab.1.obj" to "lab.1" instead of "lab.1.exe".
+      '-o',
+      local(outputFiles(source).exe),
+      ...linked.map(({ file }) => local(outputFiles(file).obj)),
+    ]);
+
+  let files: Source[] | undefined;
+  /** The other files in the folder that are not linked yet. */
+  const readOthers = async (): Promise<Source[]> => {
+    if (!files) {
+      await options.saveOthers?.();
+      files = await readSources(folder);
+    }
+    return files.filter(({ file }) => !linked.some((part) => sameName(part.file, file)));
+  };
+
+  if (!(await assemble(main))) {
+    return result(false);
   }
 
-  const linked = await start(alink, [
-    '-oPE',
-    ...(options.consoleWindow ? ['-subsys', 'console'] : []),
-    '-entry',
-    'start',
-    // Without this, ALINK links "lab.1.obj" to "lab.1" instead of "lab.1.exe".
-    '-o',
-    local(files.exe),
-    local(files.obj),
-  ]);
-  if (linked.code !== 0) {
-    problems.push(...parseAlink(linked.stdout, source, await readFile(source, 'utf8')));
-    return { ok: false, problems, log };
+  for (const { name, line } of linkComments(main.code)) {
+    const part = (await readOthers()).find(({ file }) => sameName(basename(file), name));
+    if (part) {
+      if (!(await assemble(part))) {
+        return result(false);
+      }
+    } else if (!linked.some(({ file }) => sameName(basename(file), name))) {
+      const message = `There is no file "${name}" in this folder.`;
+      problems.push({ file: source, line, severity: 'error', message });
+      return result(false);
+    }
   }
-  if (!existsSync(files.exe)) {
-    // NASM reads "ă" as "a", so it can build aa.asm when it is asked for ăa.asm.
-    return { ok: false, problems: [badName(source)], log };
+
+  // Every round links at least one more file, or ends.
+  for (;;) {
+    const { code, stdout } = await link();
+    if (code === 0) {
+      return result(true);
+    }
+    const missing = unresolved(stdout);
+    const advice = new Map<string, string>();
+    const before = linked.length;
+    if (missing.includes('start')) {
+      const program = findProgram(main, await readOthers());
+      if (program) {
+        advice.set('start', program);
+      }
+    } else {
+      for (const name of missing) {
+        // A file that was just added can have more than one of the names.
+        if (linked.slice(before).some((part) => declared('global', part).includes(name))) {
+          continue;
+        }
+        const found = findModule(name, main, await readOthers());
+        if (found.module) {
+          log += `"${name}" is in ${basename(found.module.file)}, so that file is linked too.\n\n`;
+          if (!(await assemble(found.module))) {
+            return result(false);
+          }
+        } else if (found.advice) {
+          advice.set(name, found.advice);
+        }
+      }
+    }
+    if (linked.length === before) {
+      problems.push(...parseAlink(stdout, linked, advice));
+      return result(false);
+    }
   }
-  return { ok: true, problems, log };
+}
+
+/** Windows does not see a difference between A.asm and a.asm. */
+function sameName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 function badName(source: string): Problem {

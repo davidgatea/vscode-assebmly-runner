@@ -13,8 +13,7 @@ Write 32-bit NASM programs in VS Code, run them in the terminal and debug them i
 
 You need Windows. The tools do not run on other systems.
 
-1. [Download ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) and unzip it, for example to `C:\`. It contains NASM, ALINK and OllyDbg.
-2. Create a file with a name like `main.asm`, open it in VS Code and paste this program:
+1. Create a file with a name like `main.asm`, open it in VS Code and paste this program:
 
    ```nasm
    bits 32
@@ -54,8 +53,10 @@ You need Windows. The tools do not run on other systems.
        call [exit]
    ```
 
-3. Press `F6`. The first time, the extension asks for the tools folder. Type the path of the folder that contains the `nasm` and `ollydbg` folders, for example `C:\asm_tools`.
-4. Type a number in the terminal and press `Enter`.
+2. Press `F6`. The first time, the extension asks for NASM, ALINK and OllyDbg:
+   - **Download the tools** opens [ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) in your browser. Unzip it, for example to `C:\`.
+   - **Choose the tools folder** then asks where it is.
+3. Type a number in the terminal and press `Enter`.
 
 To change the tools folder later, open the settings and search for **Asm: Executable Path**.
 
@@ -71,6 +72,38 @@ They work in `.asm` and `.nasm` files. You can also use the buttons at the top r
 | Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
 
 The program starts in the folder of its source file, so `fopen` finds the files that are next to it.
+
+## Programs made of several files
+
+Press `F5` or `F6` in the file that has `start:`. If it uses a function or a variable from another file in the same folder, that file is saved, built and linked too.
+
+In `main.asm`:
+
+```nasm
+extern double
+; ...
+call double
+```
+
+In `double.asm`:
+
+```nasm
+bits 32
+global double
+
+segment code use32 public code
+double:
+    add eax, eax
+    ret
+```
+
+If more than one file has `global double`, the extension does not guess. Choose one with a comment in `main.asm`:
+
+```nasm
+; link: double.asm
+```
+
+NASM ignores this line, so the program still works everywhere else. The **Output** panel shows which files were linked.
 
 ## Debugging
 
@@ -91,13 +124,15 @@ Errors and warnings are underlined in the code and listed in the **Problems** pa
 
 ![Two errors in the code and in the Problems panel](images/errors.png)
 
-| Message                                 | What to do                                                                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Add "global start" and a "start:" label | The program must say where it begins. The template on `F7` shows how.                                                                    |
-| Add "import printf msvcrt.dll"          | Every C function needs both `extern` and `import`. If it is your own function, check that the file it is in is included with `%include`. |
-| Close the program: its .exe is in use   | The program is still running. Close it or press `Ctrl+Alt+M`.                                                                            |
-| Save the file as UTF-8 without BOM      | Click **UTF-8 with BOM** at the bottom right of VS Code, then choose **Save with Encoding** and **UTF-8**.                               |
-| Rename the file without diacritics      | NASM cannot open files with letters such as `ș` or `ț` in the name. Folders can have them.                                               |
+| Message                                 | What to do                                                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Add "global start" and a "start:" label | The program must say where it begins. The template on `F7` shows how.                                                                  |
+| Add "import printf msvcrt.dll"          | A C function needs both `extern` and `import`. Your own function needs `extern` where you use it and `global` in the file that has it. |
+| Write "; link: double.asm"              | More than one file has the same function. See [Programs made of several files](#programs-made-of-several-files).                       |
+| Open and run main.asm                   | The open file is only a part of a program. Press `F5` or `F6` in the file that has `start:`.                                           |
+| Close the program: its .exe is in use   | The program is still running. Close it or press `Ctrl+Alt+M`.                                                                          |
+| Save the file as UTF-8 without BOM      | Click **UTF-8 with BOM** at the bottom right of VS Code, then choose **Save with Encoding** and **UTF-8**.                             |
+| Rename the file without diacritics      | NASM cannot open files with letters such as `ș` or `ț` in the name. Folders can have them.                                             |
 
 ## Settings
 
@@ -113,7 +148,7 @@ Errors and warnings are underlined in the code and listed in the **Problems** pa
 ## Good to know
 
 - Only 32-bit programs for NASM work. MASM, TASM and 16-bit DOS programs do not.
-- To split a program into several `.asm` files, use `%include`. Linking several modules, or assembly with C, is not supported yet.
+- Only files in the same folder are linked. For a file in another folder, use `%include`. Assembly together with C is not supported.
 - The extension does not color the code. For that, install any extension for NASM or x86 assembly.
 - If `F5` and `F6` do nothing while the cursor is in the terminal, check your `terminal.integrated.commandsToSkipShell` setting. If you have your own list, add `asm.debug` and `asm.run` to it.
 

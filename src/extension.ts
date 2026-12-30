@@ -5,6 +5,7 @@ import {
   alink,
   build,
   cleanToolsPath,
+  findTools,
   missingTools,
   nasm,
   ollydbg,
@@ -14,6 +15,8 @@ import {
 import type { Problem } from './messages';
 import { openOllyDbg, stopProgram, stopTree } from './processes';
 import { template } from './template';
+
+const toolsUrl = 'https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip';
 
 export function activate(context: vscode.ExtensionContext) {
   const commands =
@@ -70,8 +73,8 @@ class AssemblyRunner {
     if (!built) {
       return;
     }
-    const { source, exe } = built;
-    await this.deleteFiles(source, ['lst', 'obj']);
+    const { sources, exe } = built;
+    await this.deleteFiles(sources, ['lst', 'obj']);
 
     if (this.terminal && !this.terminal.exitStatus) {
       // Escape clears what is typed on the line, so that it does not run.
@@ -101,7 +104,7 @@ class AssemblyRunner {
     if (!built) {
       return;
     }
-    const { source, exe, root } = built;
+    const { sources, exe, root } = built;
     const { pid, closed } = openOllyDbg(join(root, ollydbg), exe);
     const session = {
       pid,
@@ -109,7 +112,8 @@ class AssemblyRunner {
         .catch((error: Error) => {
           void vscode.window.showErrorMessage(`OllyDbg could not start: ${error.message}`);
         })
-        .then(() => this.deleteFiles(source, ['lst', 'obj', 'exe']))
+        .then(() => this.deleteFiles(sources, ['lst', 'obj']))
+        .then(() => this.deleteFiles(sources.slice(0, 1), ['exe']))
         .then(async () => {
           if (this.debugger === session) {
             this.debugger = undefined;
@@ -148,7 +152,7 @@ class AssemblyRunner {
   private async build(
     needed: string[],
     hasConsole: (settings: vscode.WorkspaceConfiguration) => boolean,
-  ): Promise<{ source: vscode.Uri; exe: string; root: string } | undefined> {
+  ): Promise<{ sources: string[]; exe: string; root: string } | undefined> {
     const document = vscode.window.activeTextEditor?.document;
     if (document?.uri.scheme !== 'file') {
       void vscode.window.showInformationMessage(
@@ -171,13 +175,14 @@ class AssemblyRunner {
     const settings = vscode.workspace.getConfiguration(undefined, document);
     try {
       const consoleWindow = hasConsole(settings);
-      const result = await build(document.fileName, root, { consoleWindow });
+      const saveOthers = () => saveFolder(dirname(document.fileName));
+      const result = await build(document.fileName, root, { consoleWindow, saveOthers });
       this.report(result);
       if (!result.ok) {
-        await this.deleteFiles(document.uri, ['lst', 'obj']);
+        await this.deleteFiles(result.sources, ['lst', 'obj']);
         return undefined;
       }
-      return { source: document.uri, exe, root };
+      return { sources: result.sources, exe, root };
     } catch (error) {
       void vscode.window.showErrorMessage(`The build could not start: ${String(error)}`);
       return undefined;
@@ -214,43 +219,75 @@ class AssemblyRunner {
     if (saved && missingTools(saved, needed).length === 0) {
       return saved;
     }
-    const typed = await vscode.window.showInputBox({
-      title: 'Assembly tools folder',
-      prompt: 'The folder that contains the nasm and ollydbg folders.',
-      placeHolder: 'C:\\asm_tools',
-      value: saved,
-      ignoreFocusOut: true,
-      validateInput: (value) => {
-        const path = cleanToolsPath(value);
-        const missing = path ? missingTools(path, needed) : [];
-        return missing.length > 0 ? `Not found in this folder: ${missing.join(', ')}` : undefined;
-      },
-    });
-    const path = cleanToolsPath(typed ?? '');
-    if (!path) {
-      return undefined;
+    const missing = (folder: string) =>
+      `Not found in ${folder}: ${missingTools(folder, needed).join(', ')}`;
+    const download = {
+      label: '$(cloud-download) Download the tools',
+      detail: 'Opens ASM_tools.zip in your browser. Unzip it, then choose its folder here.',
+    };
+    const choose = {
+      label: '$(folder-opened) Choose the tools folder...',
+      detail: 'The folder that contains the nasm and ollydbg folders, such as C:\\asm_tools.',
+    };
+    let title = saved ? missing(saved) : 'Assembly Runner needs NASM, ALINK and OllyDbg';
+    for (;;) {
+      const answer = await vscode.window.showQuickPick([download, choose], {
+        title,
+        // The user goes to the browser and comes back.
+        ignoreFocusOut: true,
+      });
+      if (!answer) {
+        return undefined;
+      }
+      if (answer === download) {
+        await vscode.env.openExternal(vscode.Uri.parse(toolsUrl));
+        title = 'When the download is unzipped, choose its folder';
+        continue;
+      }
+      const picked = await vscode.window.showOpenDialog({
+        title: 'Choose the folder that contains nasm and ollydbg',
+        openLabel: 'Use This Folder',
+        canSelectFiles: false,
+        canSelectFolders: true,
+      });
+      if (picked) {
+        const path = findTools(picked[0].fsPath, needed);
+        if (path) {
+          await settings.update('asm.executablePath', path, vscode.ConfigurationTarget.Global);
+          return path;
+        }
+        title = missing(picked[0].fsPath);
+      }
     }
-    await settings.update('asm.executablePath', path, vscode.ConfigurationTarget.Global);
-    return path;
   }
 
-  /** Deletes the build files that the settings say to delete. */
-  private async deleteFiles(source: vscode.Uri, kinds: ('lst' | 'obj' | 'exe')[]) {
-    const settings = vscode.workspace.getConfiguration(undefined, source);
-    const files = outputFiles(source.fsPath);
+  /** Deletes the build files of these sources, if the settings say so. */
+  private async deleteFiles(sources: string[], kinds: ('lst' | 'obj' | 'exe')[]) {
     const names = {
       lst: 'asm.deleteLstFileAfterRun',
       obj: 'asm.deleteObjFileAfterRun',
       exe: 'asm.deleteExeFileAfterRun',
     };
-    for (const kind of kinds) {
-      if (settings.get(names[kind], true)) {
+    for (const source of sources) {
+      const settings = vscode.workspace.getConfiguration(undefined, vscode.Uri.file(source));
+      const files = outputFiles(source);
+      for (const kind of kinds.filter((name) => settings.get(names[name], true))) {
         try {
           await rm(files[kind], { force: true, maxRetries: 10, retryDelay: 100 });
         } catch (error) {
           this.output.appendLine(`Could not delete ${files[kind]}: ${String(error)}`);
         }
       }
+    }
+  }
+}
+
+/** Saves the assembly files of a folder that are open and changed. */
+async function saveFolder(folder: string) {
+  for (const document of vscode.workspace.textDocuments) {
+    const { fileName, isDirty } = document;
+    if (isDirty && dirname(fileName) === folder && /\.(asm|nasm)$/i.test(fileName)) {
+      await document.save();
     }
   }
 }

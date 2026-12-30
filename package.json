@@ -3,7 +3,7 @@
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
   "description": "Run 32-bit NASM assembly in the terminal and debug it in OllyDbg",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"

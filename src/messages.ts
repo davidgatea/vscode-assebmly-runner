@@ -1,4 +1,5 @@
 import { basename, dirname, resolve } from 'node:path';
+import type { Source } from './modules';
 
 /** One error or warning, shown in the Problems panel. */
 export interface Problem {
@@ -44,31 +45,44 @@ const alinkProgress =
 
 /**
  * Explains why ALINK failed. ALINK prints the reason between its progress lines and gives no line
- * numbers, so the line is the first one in the source that has the name.
+ * numbers, so the line is the first one in the sources that has the name. `advice` replaces the usual
+ * advice for a name.
  */
-export function parseAlink(output: string, source: string, code: string): Problem[] {
+export function parseAlink(
+  output: string,
+  sources: Source[],
+  advice = new Map<string, string>(),
+): Problem[] {
   const reasons = output.split(/\r?\n/).filter((text) => !alinkProgress.test(text));
   if (reasons.length === 0) {
     reasons.push('ALINK could not create the .exe file and gave no reason.');
   }
   return reasons.map((reason) => {
-    const name = /^Unresolved external (.+)$/.exec(reason)?.[1];
+    const name = /^(?:Unresolved external|Duplicate public symbol) (.+)$/.exec(reason)?.[1];
+    const known = name && advice.get(name);
     return {
-      file: source,
-      line: name && name !== 'start' ? findLine(code, name) : 1,
+      ...(name && name !== 'start' ? findName(sources, name) : { file: sources[0].file, line: 1 }),
       severity: 'error',
-      message: explain(reason, name),
+      message: known ? `${known} (ALINK: ${reason})` : explain(reason, name),
     };
   });
 }
 
+/** The names that ALINK did not find in any file. */
+export function unresolved(output: string): string[] {
+  return [...output.matchAll(/^Unresolved external (.+?)\r?$/gm)].map(([, name]) => name);
+}
+
 /** Says what to do first, because VS Code cuts a long message off in its popup. */
 function explain(reason: string, name: string | undefined): string {
+  if (name && reason.startsWith('Duplicate')) {
+    return `Rename "${name}" in one of the files: it is global in more than one. (ALINK: ${reason})`;
+  }
   if (name === 'start') {
     return `Add "global start" and a "start:" label. (ALINK: ${reason})`;
   }
   if (name) {
-    return `Add "import ${name} msvcrt.dll" if it is a C function. (ALINK: ${reason})`;
+    return `Add "import ${name} msvcrt.dll" if it is a C function, or "global ${name}" to the file that has it. (ALINK: ${reason})`;
   }
   if (reason.startsWith('Error writing to file')) {
     return `Close the program: its .exe is in use, or read-only. (ALINK: ${reason})`;
@@ -76,7 +90,14 @@ function explain(reason: string, name: string | undefined): string {
   return reason;
 }
 
-function findLine(code: string, name: string): number {
-  const index = code.split(/\r?\n/).findIndex((text) => text.split(/[^\w.$@?~#]+/).includes(name));
-  return Math.max(index, 0) + 1;
+/** The first line that has the name, in the first file that has it. */
+function findName(sources: Source[], name: string): { file: string; line: number } {
+  for (const { file, code } of sources) {
+    const lines = code.split(/\r?\n/);
+    const index = lines.findIndex((text) => text.split(/[^\w.$@?~#]+/).includes(name));
+    if (index >= 0) {
+      return { file, line: index + 1 };
+    }
+  }
+  return { file: sources[0].file, line: 1 };
 }

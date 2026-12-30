@@ -77,10 +77,11 @@ describe('parseNasm', () => {
 });
 
 describe('parseAlink', () => {
-  const source = 'bits 32\nextern exit, printf\nsegment code\n  call [exit]\n';
+  const code = 'bits 32\nextern exit, printf\nsegment code\n  call [exit]\n';
+  const sources = [{ file: 'C:\\a\\b.asm', code }];
 
   it('explains a missing start label', () => {
-    const [problem] = parseAlink(alink('Unresolved external start'), 'C:\\a\\b.asm', source);
+    const [problem] = parseAlink(alink('Unresolved external start'), sources);
     assert.equal(problem.line, 1);
     // The advice comes first: VS Code cuts a long message off in its popup.
     assert.match(problem.message, /^Add "global start" and a "start:" label\./);
@@ -89,7 +90,7 @@ describe('parseAlink', () => {
 
   it('explains every external that is not imported, on the line that names it', () => {
     const output = alink('Unresolved external exit', 'Unresolved external printf');
-    const problems = parseAlink(output, 'C:\\a\\b.asm', source);
+    const problems = parseAlink(output, sources);
     assert.deepEqual(
       problems.map((problem) => problem.line),
       [2, 2],
@@ -102,18 +103,24 @@ describe('parseAlink', () => {
 
   it('says why the .exe could not be written', () => {
     const output = alink('Generating PE file C:\\a\\b.exe', 'Error writing to file C:\\a\\b.exe');
-    const problems = parseAlink(output, 'C:\\a\\b.asm', source);
+    const problems = parseAlink(output, sources);
     assert.equal(problems.length, 1);
     assert.match(problems[0].message, /Error writing to file C:\\a\\b\.exe/);
     assert.match(problems[0].message, /in use/);
   });
 
+  it('says what to do when two files have the same name', () => {
+    const [problem] = parseAlink(alink('Duplicate public symbol printf'), sources);
+    assert.equal(problem.line, 2);
+    assert.match(problem.message, /^Rename "printf" in one of the files/);
+  });
+
   it('passes on a message it does not know', () => {
-    const [problem] = parseAlink(alink('Something odd'), 'C:\\a\\b.asm', source);
+    const [problem] = parseAlink(alink('Something odd'), sources);
     assert.match(problem.message, /Something odd/);
   });
 
   it('always gives a reason, even if ALINK printed none', () => {
-    assert.equal(parseAlink(alink(), 'C:\\a\\b.asm', source).length, 1);
+    assert.equal(parseAlink(alink(), sources).length, 1);
   });
 });

@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, cleanToolsPath, missingTools, outputFiles } from '../../build';
+import { build, cleanToolsPath, findTools, missingTools, outputFiles } from '../../build';
 import { run } from '../../processes';
 
 describe('outputFiles', () => {
@@ -46,6 +46,29 @@ describe('missingTools', () => {
       assert.deepEqual(missingTools(root), ['nasm\\ALINK.EXE', 'ollydbg\\ollydbg.exe']);
     } finally {
       rmSync(root, { recursive: true });
+    }
+  });
+});
+
+describe('findTools', () => {
+  it('accepts the folder above or below the right one', () => {
+    const top = mkdtempSync(join(tmpdir(), 'asm-tools-'));
+    const root = join(top, 'asm_tools');
+    try {
+      for (const file of [join('nasm', 'nasm.exe'), join('ollydbg', 'ollydbg.exe')]) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(join(root, file), '');
+      }
+      mkdirSync(join(top, 'other', 'deep'), { recursive: true });
+      const needed = [join('nasm', 'nasm.exe')];
+      for (const picked of [root, top, join(root, 'nasm'), join(root, 'ollydbg')]) {
+        assert.equal(findTools(picked, needed), root);
+      }
+      assert.equal(findTools(join(top, 'other', 'deep'), needed), undefined);
+      assert.equal(findTools(join(top, 'missing', 'folder'), needed), undefined);
+      assert.equal(findTools(root), undefined, 'ALINK is missing');
+    } finally {
+      rmSync(top, { recursive: true });
     }
   });
 });
@@ -193,6 +216,173 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
     if (!result.ok) {
       assert.match(result.problems[0].message, /rename/i);
     }
+  });
+
+  describe('programs made of several files', () => {
+    /** Prints the number in eax. */
+    const main = (body: string, names: string, head = '') =>
+      program(
+        `${body}\n  push eax\n  push dword text\n  call [printf]\n  add esp, 8`,
+        `extern ${names}\n${head}`,
+      );
+    const part = (name: string, body: string, head = '') =>
+      `bits 32\n${head}\nglobal ${name}\nsegment code use32 public code\n${name}:\n${body}\n  ret\n`;
+    const options = { consoleWindow: true };
+    const output = async (source: string) =>
+      (await run(outputFiles(source).exe, [], folder)).stdout;
+
+    it('links the one file that has the missing function', async () => {
+      const source = write('main.asm', main('  mov eax, 21\n  call double', 'double'));
+      const module = write('my part.asm', part('double', '  add eax, eax'));
+      write('for include.asm', 'double:\n  ret\n');
+      write('comment.asm', '; global double\n');
+      write('program.asm', main('double:\n  nop', 'other'));
+      write('notes.txt', 'global double\n');
+      const result = await build(source, tools, options);
+      assert.deepEqual(result.problems, []);
+      assert.deepEqual(result.sources, [source, module]);
+      assert.match(result.log, /double.*my part\.asm/);
+      assert.equal(await output(source), 'Hello 42\r\n');
+    });
+
+    it('links files that need other files, also when they need each other', async () => {
+      const source = write('main.asm', main('  mov eax, 1\n  call two', 'two'));
+      write(
+        'b.asm',
+        part('two', '  cmp eax, 9\n  ja .end\n  add eax, 5\n  call three\n.end:', 'extern three'),
+      );
+      write('c.nasm', part('three', '  call two', 'extern two'));
+      const result = await build(source, tools, options);
+      assert.deepEqual(result.problems, []);
+      assert.equal(result.sources.length, 3);
+      assert.equal(await output(source), 'Hello 11\r\n');
+    });
+
+    it('lets the files use the data of each other', async () => {
+      const source = write(
+        'main.asm',
+        main(
+          '  mov dword [mine], 40\n  call sum\n  add eax, [theirs]',
+          'sum, theirs',
+          'global mine\nsegment more use32 class=data\n  mine dd 0',
+        ),
+      );
+      write(
+        'sum.asm',
+        part(
+          'sum',
+          '  mov eax, [mine]\n  inc eax',
+          'extern mine\nglobal theirs\nsegment data use32 class=data\n  theirs dd 1',
+        ),
+      );
+      const result = await build(source, tools, options);
+      assert.deepEqual(result.problems, []);
+      assert.equal(await output(source), 'Hello 42\r\n');
+    });
+
+    it('does not choose between two files, but follows a link comment', async () => {
+      const text = main('  mov eax, 41\n  call one', 'one');
+      const source = write('main.asm', text);
+      write('part - Copy.asm', part('one', '  add eax, 100'));
+      const module = write('part.asm', part('one', '  add eax, 1'));
+      const result = await build(source, tools, options);
+      assert.equal(result.ok, false);
+      assert.equal(result.problems.length, 1);
+      assert.match(
+        result.problems[0].message,
+        /"; link: part\.asm" in main\.asm.*part\.asm, part - Copy\.asm/,
+      );
+      assert.equal(result.problems[0].line, 6);
+
+      write('main.asm', `; link: PART.asm\n${text}`);
+      const chosen = await build(source, tools, options);
+      assert.deepEqual(chosen.problems, []);
+      assert.deepEqual(chosen.sources, [source, module]);
+      assert.equal(await output(source), 'Hello 42\r\n');
+    });
+
+    it('chooses the file that has all the missing names', async () => {
+      const body = '  mov eax, 1\n  call b_common\n  call a_rare';
+      write('old.asm', part('b_common', '  add eax, 100'));
+      write(
+        'new.asm',
+        part('b_common', '  add eax, 1') + 'global a_rare\na_rare:\n  add eax, 40\n  ret\n',
+      );
+      // ALINK lists the missing names in this order.
+      for (const names of ['b_common, a_rare', 'a_rare, b_common']) {
+        const source = write('main.asm', main(body, names));
+        const result = await build(source, tools, options);
+        assert.deepEqual(result.problems, []);
+        assert.equal(await output(source), 'Hello 42\r\n');
+      }
+    });
+
+    it('says when the file in a link comment is not there', async () => {
+      const source = write('main.asm', `bits 32\n; link: missing.asm\n${hello}`);
+      const result = await build(source, tools, options);
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.problems.map(({ file, line }) => ({ file, line })),
+        [{ file: source, line: 2 }],
+      );
+      assert.match(result.problems[0].message, /missing\.asm/);
+    });
+
+    it('reports a mistake in the other file there', async () => {
+      const source = write('main.asm', main('  call one', 'one'));
+      const module = write('part.asm', part('one', '  addd eax, 1'));
+      const result = await build(source, tools, options);
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.problems.map(({ file, line }) => ({ file, line })),
+        [{ file: module, line: 6 }],
+      );
+      assert.deepEqual(result.sources, [source, module]);
+    });
+
+    it('reports a missing import in the file that needs it, and nothing it could solve', async () => {
+      const source = write('main.asm', main('  call one', 'one'));
+      const module = write('part.asm', part('one', '  call [puts]', 'extern puts'));
+      const result = await build(source, tools, options);
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.problems.map(({ file, line }) => ({ file, line })),
+        [{ file: module, line: 2 }],
+      );
+      assert.match(result.problems[0].message, /import puts msvcrt\.dll/);
+    });
+
+    it('names the program to run when the open file is only a part of it', async () => {
+      write('main.asm', main('  call one', 'one'));
+      write('other.asm', hello);
+      const result = await build(write('part.asm', part('one', '  inc eax')), tools, options);
+      assert.equal(result.ok, false);
+      assert.match(result.problems[0].message, /run main\.asm/);
+    });
+
+    it('says when the other file is a whole program', async () => {
+      const source = write('main.asm', main('  call one', 'one'));
+      write('program.asm', `global one\n${hello}one:\n  ret\n`);
+      const result = await build(source, tools, options);
+      assert.equal(result.ok, false);
+      assert.match(result.problems[0].message, /"global start" from program\.asm/);
+    });
+
+    it('looks at other files only when it needs them, after they are saved', async () => {
+      let saved = 0;
+      const module = join(folder, 'part.asm');
+      const saveOthers = () => {
+        saved++;
+        writeFileSync(module, part('one', '  mov eax, 42'));
+        return Promise.resolve();
+      };
+      await build(write('single.asm', hello), tools, { ...options, saveOthers });
+      assert.equal(saved, 0);
+      const source = write('main.asm', main('  call one', 'one'));
+      const result = await build(source, tools, { ...options, saveOthers });
+      assert.deepEqual(result.problems, []);
+      assert.equal(saved, 1);
+    });
   });
 
   it('leaves no unexpected files behind', async () => {

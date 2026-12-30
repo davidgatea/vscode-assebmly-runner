@@ -157,6 +157,41 @@ describe('Assembly Runner', () => {
     }
   });
 
+  it('helps to download the tools and to choose their folder', async () => {
+    const settings = () => vscode.workspace.getConfiguration('asm');
+    const tools = settings().get<string>('executablePath', '');
+    const asked: string[] = [];
+    const answers = ['Download', 'Choose', 'Choose'];
+    const folders = [folder, join(tools, 'nasm')];
+    const opened: string[] = [];
+    const restore = replace(vscode.window, {
+      showQuickPick: (items: { label: string }[], options: { title: string }) => {
+        asked.push(options.title);
+        const answer = answers.shift() ?? 'nothing';
+        return Promise.resolve(items.find((item) => item.label.includes(answer)));
+      },
+      showOpenDialog: () => Promise.resolve([vscode.Uri.file(folders.shift() ?? '')]),
+    });
+    const restoreEnv = replace(vscode.env, {
+      openExternal: (uri: vscode.Uri) => Promise.resolve(opened.push(uri.toString()) > 0),
+    });
+    await settings().update('executablePath', undefined, vscode.ConfigurationTarget.Global);
+    try {
+      await open('setup.asm', program('  nop'));
+      await vscode.commands.executeCommand('asm.run');
+      assert.equal(opened.length, 1);
+      assert.match(opened[0], /ASM_tools\.zip$/);
+      assert.equal(asked.length, 3);
+      assert.match(asked[2], /nasm\.exe/, 'it did not say what is wrong with the first folder');
+      assert.equal(settings().get<string>('executablePath', '').toLowerCase(), tools.toLowerCase());
+      assert.ok(existsSync(join(folder, 'setup.exe')));
+    } finally {
+      restore();
+      restoreEnv();
+      await settings().update('executablePath', tools, vscode.ConfigurationTarget.Global);
+    }
+  });
+
   it('runs a program in its own folder, so that it finds its files there', async () => {
     mkdirSync(join(folder, "lab [8] it's"), { recursive: true });
     const text = `bits 32
@@ -203,6 +238,43 @@ start:
     }
   });
 
+  it('saves and links another open file, and deletes its build files', async () => {
+    const other = await open('module.asm', '');
+    const text = 'bits 32\nglobal helper\nsegment code use32 class=code\nhelper:\n  ret\n';
+    await other.edit((edit) => edit.insert(new vscode.Position(0, 0), text));
+    await open(
+      'modular.asm',
+      program('  call helper').replace('extern exit', 'extern exit, helper'),
+    );
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(problemsOf('modular.asm'), []);
+    assert.equal(other.document.isDirty, false);
+    assert.ok(existsSync(join(folder, 'modular.exe')));
+    for (const name of ['module.obj', 'module.lst', 'modular.obj', 'modular.lst']) {
+      assert.equal(existsSync(join(folder, name)), false, name);
+    }
+  });
+
+  it('debugs a program made of several files, and deletes all its build files on Stop', async () => {
+    writeFileSync(
+      join(folder, 'endless.asm'),
+      'bits 32\nglobal endless\nsegment code use32 class=code\nendless:\n  jmp endless\n',
+    );
+    await open(
+      'parts.asm',
+      program('  call endless').replace('extern exit', 'extern exit, endless'),
+    );
+    void vscode.commands.executeCommand('asm.debug');
+    const exe = join(folder, 'parts.exe');
+    await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
+    assert.equal(countOllyDbg('parts.exe'), 1);
+    await vscode.commands.executeCommand('asm.stop');
+    for (const name of ['parts.exe', 'parts.obj', 'parts.lst', 'endless.obj', 'endless.lst']) {
+      await waitFor(`${name} to be deleted`, () => !existsSync(join(folder, name)));
+    }
+    assert.ok(existsSync(join(folder, 'endless.asm')));
+  });
+
   it('leaves no .lst or .obj behind when the build fails', async () => {
     await open('unlinked.asm', 'bits 32\nsegment code\n  nop\n');
     await vscode.commands.executeCommand('asm.run');
@@ -220,6 +292,15 @@ start:
     assert.deepEqual(readSettings(), settingsAtStart);
   });
 });
+
+/** Replaces functions of an object. Returns a function that puts them back. */
+function replace(target: object, changes: Record<string, unknown>): () => void {
+  const before = Object.fromEntries(
+    Object.keys(changes).map((key) => [key, Reflect.get(target, key) as unknown]),
+  );
+  Object.assign(target, changes);
+  return () => Object.assign(target, before);
+}
 
 /** Whether Windows gives the program a console window. It says so in the header of the .exe. */
 function hasConsole(exe: string): boolean {
