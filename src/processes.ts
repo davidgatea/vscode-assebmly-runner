@@ -56,8 +56,8 @@ export async function stopTree(pid: number): Promise<void> {
 /**
  * Stops the program at this path, if it is running. It goes by the full path because the name alone
  * can belong to something else: code.asm must not close VS Code. Windows can know the program by
- * another path to the same folder, for example without the "~1" of a short name. An OllyDbg that has the program open
- * is closed too, because it keeps the file locked.
+ * another path to the same folder, for example without the "~1" of a short name. An OllyDbg that has
+ * the program open is closed too, because it keeps the file locked.
  */
 export async function stopProgram(exe: string): Promise<void> {
   if (!(await isRunning(exe))) {
@@ -65,7 +65,13 @@ export async function stopProgram(exe: string): Promise<void> {
   }
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    $programs = Get-CimInstance Win32_Process | Where-Object ExecutablePath -in $env:ASM_RUNNER_EXE, $env:ASM_RUNNER_REAL
+    $files = New-Object -ComObject Scripting.FileSystemObject
+    function Get-ShortPath($path) { try { $files.GetFile($path).ShortPath } catch { $path } }
+    $paths = $env:ASM_RUNNER_EXE, $env:ASM_RUNNER_REAL | ForEach-Object { $_; Get-ShortPath $_ }
+    $programs = Get-CimInstance Win32_Process | Where-Object {
+      $_.Name -eq [IO.Path]::GetFileName($env:ASM_RUNNER_EXE) -and
+      ($_.ExecutablePath -in $paths -or (Get-ShortPath $_.ExecutablePath) -in $paths)
+    }
     $debuggers = Get-Process -Id $programs.ParentProcessId | Where-Object Name -eq 'ollydbg'
     $ids = @($debuggers.Id) + @($programs.ProcessId) | Where-Object { $_ }
     Stop-Process -Force -Id $ids

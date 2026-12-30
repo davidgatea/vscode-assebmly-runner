@@ -25,8 +25,9 @@ import { answerCrashes, shellScript } from '../../shell';
     // The last prompt is like pressing Enter without a command.
     const output = await show(explain, [0, 3, 0xc0000094 | 0]);
     assert.deepEqual(asked, [0xc0000094]);
-    const rows = output.split(/\r?\n/).map((row) => row.trim());
-    const prompt = `PS ${tmpdir()}>`;
+    // PowerShell can write the path of the folder in another way.
+    const prompt = 'PS >';
+    const rows = output.split(/\r?\n/).map((row) => row.trim().replace(/^PS .+>$/, prompt));
     assert.deepEqual(rows.slice(0, 5), ['output', prompt, 'output', prompt, 'output']);
     assert.match(rows[5], /^Division by zero, .n main\.asm:3\.$/);
     assert.equal(rows.filter((row) => row === prompt).length, 4);
