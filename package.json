@@ -2,8 +2,8 @@
   "name": "asmollydbg",
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
-  "description": "Run 32-bit NASM assembly in the terminal and debug it in OllyDbg",
-  "version": "0.3.0",
+  "description": "Syntax highlighting, running and debugging for 32-bit NASM assembly, with OllyDbg",
+  "version": "0.4.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"
@@ -23,11 +23,32 @@
     "NASM",
     "x86",
     "OllyDbg",
-    "Debug"
+    "Debug",
+    "Syntax highlighting"
   ],
   "activationEvents": [],
   "main": "./out/extension.js",
   "contributes": {
+    "languages": [
+      {
+        "id": "nasm32",
+        "aliases": [
+          "NASM 32-bit"
+        ],
+        "extensions": [
+          ".asm",
+          ".nasm"
+        ],
+        "configuration": "./syntaxes/language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nasm32",
+        "scopeName": "source.nasm32",
+        "path": "./syntaxes/nasm.tmLanguage.json"
+      }
+    ],
     "commands": [
       {
         "command": "asm.debug",
@@ -191,7 +212,9 @@
     "mocha": "^11.8.2",
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.79.0"
+    "typescript-eslint": "^8.79.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   },
   "bugs": {
     "url": "https://github.com/davidgatea/vscode-assebmly-runner/issues"

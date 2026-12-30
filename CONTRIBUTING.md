@@ -18,10 +18,14 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 | `src/build.ts`     | Builds a program with NASM and ALINK                       |
 | `src/modules.ts`   | Finds the other files that a program needs                 |
 | `src/messages.ts`  | Turns the output of NASM and ALINK into errors with a line |
+| `src/fixes.ts`     | Works out where the lines of a one-click fix go            |
+| `src/problems.ts`  | Shows the errors in VS Code, with their fixes              |
+| `src/msvcrt.ts`    | The C functions that a program can import                  |
 | `src/processes.ts` | Starts and stops programs and OllyDbg                      |
 | `src/template.ts`  | The program that `F7` inserts                              |
+| `syntaxes/`        | The colors, the brackets and the sign for comments         |
 
-Only `extension.ts` uses the VS Code API, so the rest can be tested without VS Code.
+Only `extension.ts` and `problems.ts` use the VS Code API, so the rest can be tested without VS Code.
 
 ## Tests
 

@@ -63,7 +63,9 @@ function installInTools(folder: string, from: string): string {
   const extension = join(folder, 'vscode', 'app', 'data', 'extensions', 'asmollydbg');
   mkdirSync(extension, { recursive: true });
   cpSync(join(root, 'package.json'), join(extension, 'package.json'));
-  cpSync(join(root, 'out'), join(extension, 'out'), { recursive: true });
+  for (const name of ['out', 'syntaxes']) {
+    cpSync(join(root, name), join(extension, name), { recursive: true });
+  }
   for (const name of ['nasm', 'ollydbg']) {
     symlinkSync(join(from, name), join(folder, name), 'junction');
   }

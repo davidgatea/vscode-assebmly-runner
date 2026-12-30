@@ -1,5 +1,13 @@
 # Change Log
 
+### 0.4.0
+
+- Colors for NASM code. A misspelled instruction stays plain, so you see it at once.
+- `Ctrl+/` turns lines into comments, and back.
+- One-click fixes: click a red line and press `Ctrl+.` to add a missing `extern`, `import`, `global` or `start:`, to choose the file to link, or to save the file without BOM.
+- An unknown name such as `printf` now says which lines to add.
+- Errors stay on their lines while you type, and go away when you add what was missing.
+
 ### 0.3.0 (2026-12-30)
 
 - Programs made of several files: if a program uses something from another `.asm` file in the same folder, that file is built and linked too.

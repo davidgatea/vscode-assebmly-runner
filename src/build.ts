@@ -1,13 +1,17 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, parse } from 'node:path';
-import { parseAlink, parseNasm, unresolved, type Problem } from './messages';
+import { hasMark, type Fix } from './fixes';
+import { explainUndefined, parseAlink, parseNasm, unresolved, type Problem } from './messages';
 import {
   declared,
   findModule,
   findProgram,
+  isProgram,
   linkComments,
   readSources,
+  sameName,
+  type Advice,
   type Source,
 } from './modules';
 import { run } from './processes';
@@ -72,6 +76,8 @@ export async function build(
   const main = { file: source, code: await readFile(source, 'utf8') };
   const linked: Source[] = [];
   const problems: Problem[] = [];
+  /** The assembly files in the folder, when they are needed. */
+  let files: Source[] | undefined;
   let log = '';
 
   const result = (ok: boolean) => ({ ok, problems, log, sources: linked.map(({ file }) => file) });
@@ -99,8 +105,13 @@ export async function build(
     ]);
     const found = parseNasm(stderr, part.file);
     if (code !== 0) {
-      const explained = explainName(found, part.file, stderr);
-      problems.push(...(await Promise.all(explained.map(explainMark))));
+      const all = files ?? (await readSources(folder));
+      const isElsewhere = (name: string) =>
+        all.some((other) => !isProgram(other) && declared('global', other).includes(name));
+      const explained = explainName(found, part.file, stderr)
+        .map((problem) => explainUndefined(problem, part, isElsewhere))
+        .map(explainMark);
+      problems.push(...(await Promise.all(explained)));
       return false;
     }
     problems.push(...found);
@@ -124,7 +135,6 @@ export async function build(
       ...linked.map(({ file }) => local(outputFiles(file).obj)),
     ]);
 
-  let files: Source[] | undefined;
   /** The other files in the folder that are not linked yet. */
   const readOthers = async (): Promise<Source[]> => {
     if (!files) {
@@ -158,12 +168,12 @@ export async function build(
       return result(true);
     }
     const missing = unresolved(stdout);
-    const advice = new Map<string, string>();
+    const advice = new Map<string, Advice>();
     const before = linked.length;
     if (missing.includes('start')) {
       const program = findProgram(main, await readOthers());
       if (program) {
-        advice.set('start', program);
+        advice.set('start', { message: program });
       }
     } else {
       for (const name of missing) {
@@ -189,11 +199,6 @@ export async function build(
   }
 }
 
-/** Windows does not see a difference between A.asm and a.asm. */
-function sameName(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
 function badName(source: string): Problem {
   const message = `Rename the file without diacritics: NASM cannot open "${basename(source)}".`;
   return { file: source, line: 1, severity: 'error', message };
@@ -204,10 +209,11 @@ async function explainMark(problem: Problem): Promise<Problem> {
   if (problem.line !== 1 || !existsSync(problem.file)) {
     return problem;
   }
-  const start = (await readFile(problem.file)).subarray(0, 3).toString('hex');
+  const isMarked = hasMark(await readFile(problem.file));
   const message =
     'Save the file as UTF-8 without BOM: click "UTF-8 with BOM" at the bottom right of VS Code.';
-  return start === 'efbbbf' ? { ...problem, message } : problem;
+  const fixes: Fix[] = [{ file: problem.file, removeMark: true }];
+  return isMarked ? { ...problem, message, fixes } : problem;
 }
 
 function explainName(problems: Problem[], source: string, output: string): Problem[] {
