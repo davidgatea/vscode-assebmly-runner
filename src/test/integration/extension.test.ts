@@ -107,6 +107,8 @@ describe('Assembly Runner', () => {
       vscode.commands.executeCommand('asm.run'),
     ]);
     assert.deepEqual(problemsOf('hasty.asm'), []);
+    // Stop cannot close a program that has not started yet.
+    await waitFor('the program to start', () => !canWrite(join(folder, 'hasty.exe')));
   });
 
   it('opens one OllyDbg when Debug is pressed twice quickly', async () => {
