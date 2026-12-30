@@ -14,16 +14,14 @@ You need to set the path of the Asm Tools in the settings of the extension.
 
 ## Features
 
-* Run assmbly code file of current active Text Editor
-* Debugging assembly code in OllyDbg.
-* Build assembly code using nasm.
-* Option to hide the executable file while debugging.
+- Run assmbly code file of current active Text Editor
+- Debugging assembly code in OllyDbg.
+- Build assembly code using nasm.
+- Option to hide the executable file while debugging.
 
 ## Usage
 
-* Open a assembly code file in the editor.
-* Press the play button in the toolbar or press `F5` to debug the code in OllyDbg.
-* Press the stop button in the toolbar or press `F6` to stop the debugger and the executable files.
-* Right click on the editor to see the context menu and select `Assembly template` to insert a template of assembly code in the editor (or press `F7`).
-
-
+- Open a assembly code file in the editor.
+- Press the play button in the toolbar or press `F5` to debug the code in OllyDbg.
+- Press the stop button in the toolbar or press `F6` to stop the debugger and the executable files.
+- Right click on the editor to see the context menu and select `Assembly template` to insert a template of assembly code in the editor (or press `F7`).

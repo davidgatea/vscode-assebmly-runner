@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+*.gif binary
+# Real tool output, kept byte for byte.
+src/test/fixtures/** -text
