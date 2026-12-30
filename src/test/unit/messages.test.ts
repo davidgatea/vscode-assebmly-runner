@@ -84,7 +84,7 @@ describe('parseAlink', () => {
     const [problem] = parseAlink(alink('Unresolved external start'), sources);
     assert.equal(problem.line, 1);
     // The advice comes first: VS Code cuts a long message off in its popup.
-    assert.match(problem.message, /^Add "global start" and a "start:" label\./);
+    assert.match(problem.message, /^Add "global start" and "start:"\./);
     assert.match(problem.message, /Unresolved external start/);
   });
 
@@ -95,10 +95,31 @@ describe('parseAlink', () => {
       problems.map((problem) => problem.line),
       [2, 2],
     );
-    assert.match(problems[0].message, /import exit msvcrt\.dll/);
-    // It can also be a function of the student, in a file that is not linked.
-    assert.match(problems[0].message, /C function/);
-    assert.match(problems[1].message, /import printf msvcrt\.dll/);
+    assert.match(problems[0].message, /^Add "import exit msvcrt\.dll"\. \(ALINK/);
+    assert.match(problems[1].message, /^Add "import printf msvcrt\.dll"\. \(ALINK/);
+    assert.deepEqual(problems[1].fixes, [
+      { file: sources[0].file, add: ['import printf msvcrt.dll'] },
+    ]);
+  });
+
+  it('does not say to import a name that is not a C function', () => {
+    const [problem] = parseAlink(alink('Unresolved external exti'), sources);
+    assert.match(problem.message, /if it is a C function/);
+    assert.equal(problem.fixes, undefined);
+  });
+
+  it('adds only the part of the start that is missing', () => {
+    const start = (text: string) =>
+      parseAlink(alink('Unresolved external start'), [{ file: 'a.asm', code: text }])[0];
+    assert.match(start('segment code\nstart:\n').message, /^Add "global start"\. /);
+    assert.match(start('global start\nsegment code\n').message, /^Add "start:"\. /);
+    assert.deepEqual(start('segment code\n').fixes, [
+      { file: 'a.asm', add: ['global start', 'start:'] },
+    ]);
+    // It is a part of a program, for example one in C.
+    assert.equal(start('global _sum\nsegment code\n_sum:\n').fixes, undefined);
+    // There is no clear place for it.
+    assert.equal(start('nop\n').fixes, undefined);
   });
 
   it('says why the .exe could not be written', () => {

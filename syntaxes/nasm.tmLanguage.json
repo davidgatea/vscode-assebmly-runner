@@ -1,0 +1,303 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "NASM 32-bit",
+  "scopeName": "source.nasm32",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#preprocessor"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#definitions"
+    },
+    {
+      "include": "#jumps"
+    },
+    {
+      "include": "#instructions"
+    },
+    {
+      "include": "#words"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "comment": "The extension reads this one, see src/modules.ts.",
+          "match": "^\\s*(;)\\s*((?i:link:))(.+)$",
+          "captures": {
+            "1": {
+              "name": "comment.line.semicolon.nasm32"
+            },
+            "2": {
+              "name": "keyword.control.directive.link.nasm32"
+            },
+            "3": {
+              "name": "comment.line.semicolon.nasm32"
+            }
+          }
+        },
+        {
+          "name": "comment.line.semicolon.nasm32",
+          "match": ";.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.nasm32",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#placeholders"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.nasm32",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "include": "#placeholders"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.nasm32",
+          "begin": "`",
+          "end": "`|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nasm32",
+              "match": "\\\\(?:x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|u[0-9A-Fa-f]{4}|.)"
+            },
+            {
+              "include": "#placeholders"
+            }
+          ]
+        }
+      ]
+    },
+    "placeholders": {
+      "comment": "For printf and scanf.",
+      "name": "constant.other.placeholder.nasm32",
+      "match": "%[-+ #0]*\\d*(?:\\.\\d+)?(?:hh|h|ll|l|L)?[diouxXeEfgGcsp%]"
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "match": "^\\s*(%i?x?define|%i?assign|%undef|%i?macro|%rmacro|%defstr|%strlen|%substr|%deftok)\\s+([A-Za-z_.?@][\\w$#@~.?]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.nasm32"
+            },
+            "2": {
+              "name": "entity.name.function.preprocessor.nasm32"
+            }
+          }
+        },
+        {
+          "name": "entity.name.function.label.nasm32",
+          "match": "%%[\\w$#@~.?]+"
+        },
+        {
+          "name": "keyword.control.directive.nasm32",
+          "match": "^\\s*%[A-Za-z]\\w*"
+        },
+        {
+          "name": "variable.parameter.preprocessor.nasm32",
+          "match": "%(?:[-+]?\\d+|\\$+[\\w$#@~.?]+)"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "begin": "^\\s*\\[?\\s*((?i:global|extern|common|export))(?![\\w$#@~.?])",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.directive.nasm32"
+            }
+          },
+          "end": "(?=;)|$",
+          "patterns": [
+            {
+              "name": "entity.name.function.nasm32",
+              "match": "[A-Za-z_.?@][\\w$#@~.?]*"
+            }
+          ]
+        },
+        {
+          "begin": "^\\s*\\[?\\s*((?i:import))\\s+([A-Za-z_.?@][\\w$#@~.?]*)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.directive.nasm32"
+            },
+            "2": {
+              "name": "entity.name.function.nasm32"
+            }
+          },
+          "end": "(?=;)|$",
+          "patterns": [
+            {
+              "name": "string.unquoted.library.nasm32",
+              "match": "[^\\s;\\]]+"
+            }
+          ]
+        },
+        {
+          "begin": "^\\s*\\[?\\s*((?i:segment|section))\\s+([A-Za-z_.?@][\\w$#@~.?]*)",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.directive.nasm32"
+            },
+            "2": {
+              "name": "entity.name.namespace.nasm32"
+            }
+          },
+          "end": "(?=;)|$",
+          "patterns": [
+            {
+              "name": "storage.modifier.nasm32",
+              "match": "(?<![\\w$#@~.?])(?i:use16|use32|class|public|private|common|stack|overlay|flat|align|absolute)(?![\\w$#@~.?])"
+            },
+            {
+              "match": "(=)\\s*([A-Za-z_.?@][\\w$#@~.?]*)",
+              "captures": {
+                "1": {
+                  "name": "keyword.operator.nasm32"
+                },
+                "2": {
+                  "name": "entity.name.namespace.nasm32"
+                }
+              }
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        },
+        {
+          "match": "^\\s*\\[?\\s*((?i:bits|use16|use32|org|absolute|cpu|default|float|group|struc|endstruc|istruc|at|iend|align|alignb|sectalign|incbin))(?![\\w$#@~.?])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.nasm32"
+            }
+          }
+        }
+      ]
+    },
+    "definitions": {
+      "patterns": [
+        {
+          "match": "^\\s*(?!(?i:times)\\s)([A-Za-z_.?@][\\w$#@~.?]*)(?:\\s*:\\s*|\\s+)(?=(?i:d[bwdqto]|res[bwdqto]|equ|times)(?![\\w$#@~.?]))",
+          "captures": {
+            "1": {
+              "name": "variable.other.definition.nasm32"
+            }
+          }
+        },
+        {
+          "match": "^\\s*([A-Za-z_.?@][\\w$#@~.?]*)\\s*(?=:)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.label.nasm32"
+            }
+          }
+        }
+      ]
+    },
+    "jumps": {
+      "comment": "The name after a jump or a call, but not a register.",
+      "match": "(?<![\\w$#@~.?])((?i:call|int|int1|int3|into|iret|iretd|iretq|iretw|ja|jae|jb|jbe|jc|jcxz|je|jecxz|jg|jge|jl|jle|jmp|jmpe|jna|jnae|jnb|jnbe|jnc|jne|jng|jnge|jnl|jnle|jno|jnp|jns|jnz|jo|jp|jpe|jpo|jrcxz|js|jz|loop|loope|loopne|loopnz|loopz|ret|retf|retn))(?![\\w$#@~.?])(?:\\s+((?i:short|near|far|dword))(?![\\w$#@~.?]))?(?:\\s*\\[?\\s*(?!(?i:[abcd][lhx]|e?[abcd]x|e?[sd]i|e?[sb]p|[c-gs]s|[cd]r[0-8]|tr[3-7]|st[0-7]|mm[0-7]|[xy]mm(?:[12]?\\d|3[01])|r[abcd]x|r[sd]i|r[sb]p|[sd]il|[sb]pl|r(?:[89]|1[0-5])[bwd]?|byte|word|dword|qword|tword|oword|yword|short|near|far|strict|nosplit|rel|abs)(?![\\w$#@~.?]))([A-Za-z_.?@][\\w$#@~.?]*))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.flow.nasm32"
+        },
+        "2": {
+          "name": "storage.type.size.nasm32"
+        },
+        "3": {
+          "name": "entity.name.function.nasm32"
+        }
+      }
+    },
+    "instructions": {
+      "patterns": [
+        {
+          "comment": "General",
+          "name": "keyword.mnemonic.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:aaa|aad|aam|aas|adc|adcx|add|adox|and|andn|arpl|bextr|blcfill|blci|blcic|blcmsk|blcs|blsfill|blsi|blsic|blsmsk|blsr|bndcl|bndcn|bndcu|bndldx|bndmk|bndmov|bndstx|bound|bsf|bsr|bswap|bt|btc|btr|bts|bzhi|cbw|cdq|cdqe|clac|clc|cld|clflush|clflushopt|clgi|cli|clts|clwb|clzero|cmc|cmova|cmovae|cmovb|cmovbe|cmovc|cmove|cmovg|cmovge|cmovl|cmovle|cmovna|cmovnae|cmovnb|cmovnbe|cmovnc|cmovne|cmovng|cmovnge|cmovnl|cmovnle|cmovno|cmovnp|cmovns|cmovnz|cmovo|cmovp|cmovpe|cmovpo|cmovs|cmovz|cmp|cmpsb|cmpsd|cmpsq|cmpsw|cmpxchg|cmpxchg16b|cmpxchg486|cmpxchg8b|cpuid|cqo|crc32|cwd|cwde|daa|das|dec|div|dmint|enter|getsec|hlt|ibts|icebp|idiv|imul|in|inc|insb|insd|insw|invd|invept|invlpg|invlpga|invpcid|invvpid|lahf|lar|lds|lea|leave|les|lfence|lfs|lgdt|lgs|lidt|lldt|llwpcb|lmsw|loadall|loadall286|lodsb|lodsd|lodsq|lodsw|lsl|lss|ltr|lwpins|lwpval|lzcnt|mfence|monitor|monitorx|montmul|mov|movbe|movsb|movsd|movsq|movsw|movsx|movsxd|movzx|mul|mulx|mwait|mwaitx|neg|nop|not|or|out|outsb|outsd|outsw|pause|pop|popa|popad|popaw|popcnt|popf|popfd|popfq|popfw|push|pusha|pushad|pushaw|pushf|pushfd|pushfq|pushfw|rcl|rcr|rdfsbase|rdgsbase|rdm|rdmsr|rdpid|rdpkru|rdpmc|rdrand|rdseed|rdshr|rdtsc|rdtscp|rol|ror|rorx|rsdc|rsldt|rsm|rsts|sahf|sal|salc|sar|sarx|sbb|scasb|scasd|scasq|scasw|seta|setae|setb|setbe|setc|sete|setg|setge|setl|setle|setna|setnae|setnb|setnbe|setnc|setne|setng|setnge|setnl|setnle|setno|setnp|setns|setnz|seto|setp|setpe|setpo|sets|setz|sfence|sgdt|shl|shld|shlx|shr|shrd|shrx|sidt|skinit|sldt|slwpcb|smi|smint|smintold|smsw|stac|stc|std|stgi|sti|stosb|stosd|stosq|stosw|str|sub|svdc|svldt|svts|swapgs|syscall|sysenter|sysexit|sysret|t1mskc|test|tzcnt|tzmsk|ud0|ud1|ud2|ud2a|ud2b|umov|wbinvd|wrfsbase|wrgsbase|wrmsr|wrpkru|wrshr|xabort|xadd|xbegin|xbts|xchg|xcryptcbc|xcryptcfb|xcryptctr|xcryptecb|xcryptofb|xend|xgetbv|xlat|xlatb|xor|xrstor|xrstor64|xrstors|xrstors64|xsave|xsave64|xsavec|xsavec64|xsaveopt|xsaveopt64|xsaves|xsaves64|xsetbv|xsha1|xsha256|xstore|xtest)(?![\\w$#@~.?])"
+        },
+        {
+          "comment": "Floating point",
+          "name": "keyword.mnemonic.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:f2xm1|fabs|fadd|faddp|fbld|fbstp|fchs|fclex|fcmovb|fcmovbe|fcmove|fcmovnb|fcmovnbe|fcmovne|fcmovnu|fcmovu|fcom|fcomi|fcomip|fcomp|fcompp|fcos|fdecstp|fdisi|fdiv|fdivp|fdivr|fdivrp|femms|feni|ffree|ffreep|fiadd|ficom|ficomp|fidiv|fidivr|fild|fimul|fincstp|finit|fist|fistp|fisttp|fisub|fisubr|fld|fld1|fldcw|fldenv|fldl2e|fldl2t|fldlg2|fldln2|fldpi|fldz|fmul|fmulp|fnclex|fndisi|fneni|fninit|fnop|fnsave|fnstcw|fnstenv|fnstsw|fpatan|fprem|fprem1|fptan|frndint|frstor|fsave|fscale|fsetpm|fsin|fsincos|fsqrt|fst|fstcw|fstenv|fstp|fstsw|fsub|fsubp|fsubr|fsubrp|ftst|fucom|fucomi|fucomip|fucomp|fucompp|fwait|fxam|fxch|fxrstor|fxrstor64|fxsave|fxsave64|fxtract|fyl2x|fyl2xp1)(?![\\w$#@~.?])"
+        },
+        {
+          "comment": "MMX and SSE",
+          "name": "keyword.mnemonic.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:addpd|addps|addsd|addss|addsubpd|addsubps|aesdec|aesdeclast|aesenc|aesenclast|aesimc|aeskeygenassist|andnpd|andnps|andpd|andps|blendpd|blendps|blendvpd|blendvps|cmpeqpd|cmpeqps|cmpeqsd|cmpeqss|cmplepd|cmpleps|cmplesd|cmpless|cmpltpd|cmpltps|cmpltsd|cmpltss|cmpneqpd|cmpneqps|cmpneqsd|cmpneqss|cmpnlepd|cmpnleps|cmpnlesd|cmpnless|cmpnltpd|cmpnltps|cmpnltsd|cmpnltss|cmpordpd|cmpordps|cmpordsd|cmpordss|cmppd|cmpps|cmpss|cmpunordpd|cmpunordps|cmpunordsd|cmpunordss|comisd|comiss|cvtdq2pd|cvtdq2ps|cvtpd2dq|cvtpd2pi|cvtpd2ps|cvtpi2pd|cvtpi2ps|cvtps2dq|cvtps2pd|cvtps2pi|cvtsd2si|cvtsd2ss|cvtsi2sd|cvtsi2ss|cvtss2sd|cvtss2si|cvttpd2dq|cvttpd2pi|cvttps2dq|cvttps2pi|cvttsd2si|cvttss2si|divpd|divps|divsd|divss|dppd|dpps|emms|extractps|extrq|haddpd|haddps|hsubpd|hsubps|insertps|insertq|lddqu|ldmxcsr|maskmovdqu|maskmovq|maxpd|maxps|maxsd|maxss|minpd|minps|minsd|minss|movapd|movaps|movd|movddup|movdq2q|movdqa|movdqu|movhlps|movhpd|movhps|movlhps|movlpd|movlps|movmskpd|movmskps|movntdq|movntdqa|movnti|movntpd|movntps|movntq|movntsd|movntss|movq|movq2dq|movshdup|movsldup|movss|movupd|movups|mpsadbw|mulpd|mulps|mulsd|mulss|orpd|orps|pabsb|pabsd|pabsw|packssdw|packsswb|packusdw|packuswb|paddb|paddd|paddq|paddsb|paddsiw|paddsw|paddusb|paddusw|paddw|palignr|pand|pandn|paveb|pavgb|pavgusb|pavgw|pblendvb|pblendw|pclmulhqhqdq|pclmulhqlqdq|pclmullqhqdq|pclmullqlqdq|pclmulqdq|pcmpeqb|pcmpeqd|pcmpeqq|pcmpeqw|pcmpestri|pcmpestrm|pcmpgtb|pcmpgtd|pcmpgtq|pcmpgtw|pcmpistri|pcmpistrm|pcommit|pdep|pdistib|pext|pextrb|pextrd|pextrq|pextrw|pf2id|pf2iw|pfacc|pfadd|pfcmpeq|pfcmpge|pfcmpgt|pfmax|pfmin|pfmul|pfnacc|pfpnacc|pfrcp|pfrcpit1|pfrcpit2|pfrcpv|pfrsqit1|pfrsqrt|pfrsqrtv|pfsub|pfsubr|phaddd|phaddsw|phaddw|phminposuw|phsubd|phsubsw|phsubw|pi2fd|pi2fw|pinsrb|pinsrd|pinsrq|pinsrw|pmachriw|pmaddubsw|pmaddwd|pmagw|pmaxsb|pmaxsd|pmaxsw|pmaxub|pmaxud|pmaxuw|pminsb|pminsd|pminsw|pminub|pminud|pminuw|pmovmskb|pmovsxbd|pmovsxbq|pmovsxbw|pmovsxdq|pmovsxwd|pmovsxwq|pmovzxbd|pmovzxbq|pmovzxbw|pmovzxdq|pmovzxwd|pmovzxwq|pmuldq|pmulhriw|pmulhrsw|pmulhrwa|pmulhrwc|pmulhuw|pmulhw|pmulld|pmullw|pmuludq|pmvgezb|pmvlzb|pmvnzb|pmvzb|por|prefetch|prefetchnta|prefetcht0|prefetcht1|prefetcht2|prefetchw|prefetchwt1|psadbw|pshufb|pshufd|pshufhw|pshuflw|pshufw|psignb|psignd|psignw|pslld|pslldq|psllq|psllw|psrad|psraw|psrld|psrldq|psrlq|psrlw|psubb|psubd|psubq|psubsb|psubsiw|psubsw|psubusb|psubusw|psubw|pswapd|ptest|punpckhbw|punpckhdq|punpckhqdq|punpckhwd|punpcklbw|punpckldq|punpcklqdq|punpcklwd|pxor|rcpps|rcpss|roundpd|roundps|roundsd|roundss|rsqrtps|rsqrtss|sha1msg1|sha1msg2|sha1nexte|sha1rnds4|sha256msg1|sha256msg2|sha256rnds2|shufpd|shufps|sqrtpd|sqrtps|sqrtsd|sqrtss|stmxcsr|subpd|subps|subsd|subss|ucomisd|ucomiss|unpckhpd|unpckhps|unpcklpd|unpcklps|xorpd|xorps)(?![\\w$#@~.?])"
+        },
+        {
+          "comment": "Prefixes",
+          "name": "keyword.mnemonic.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:rep|repe|repne|repnz|repz|lock|wait|a16|a32|o16|o32)(?![\\w$#@~.?])"
+        }
+      ]
+    },
+    "words": {
+      "patterns": [
+        {
+          "name": "support.type.register.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:[abcd][lhx]|e?[abcd]x|e?[sd]i|e?[sb]p|[c-gs]s|[cd]r[0-8]|tr[3-7]|st[0-7]|mm[0-7]|[xy]mm(?:[12]?\\d|3[01])|r[abcd]x|r[sd]i|r[sb]p|[sd]il|[sb]pl|r(?:[89]|1[0-5])[bwd]?)(?![\\w$#@~.?])"
+        },
+        {
+          "name": "storage.type.size.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:byte|word|dword|qword|tword|oword|yword|short|near|far|strict|nosplit|rel|abs)(?![\\w$#@~.?])"
+        },
+        {
+          "name": "storage.type.data.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:d[bwdqto]|res[bwdqto]|equ|times)(?![\\w$#@~.?])"
+        },
+        {
+          "name": "keyword.operator.word.nasm32",
+          "match": "(?<![\\w$#@~.?])(?i:seg|wrt)(?![\\w$#@~.?])"
+        },
+        {
+          "name": "constant.language.nasm32",
+          "match": "(?<![\\w$#@~.?])__\\w+__(?![\\w$#@~.?])"
+        }
+      ]
+    },
+    "numbers": {
+      "name": "constant.numeric.nasm32",
+      "match": "(?<![\\w$#@~.?])(?i:0[xh][\\da-f_]+|\\$\\d[\\da-f_]*|0[by][01_]+|0[oq][0-7_]+|0[dt][\\d_]+|\\d[\\da-f_]*h|[01][01_]*[by]|[0-7][0-7_]*[oq]|\\d[\\d_]*\\.[\\d_]*(?:e[-+]?\\d+)?|\\d[\\d_]*e[-+]?\\d+|\\d[\\d_]*[dt]?)(?![\\w$#@~.?])"
+    },
+    "operators": {
+      "name": "keyword.operator.nasm32",
+      "match": "\\$\\$?(?![\\w$#@~.?])|<<|>>|//|%%|[-+*/%|&^~!=<>]"
+    }
+  }
+}

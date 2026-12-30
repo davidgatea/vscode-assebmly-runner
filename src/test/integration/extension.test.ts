@@ -81,6 +81,95 @@ describe('Assembly Runner', () => {
     assert.deepEqual(vscode.languages.getDiagnostics(uri), []);
   });
 
+  it('turns lines into comments and back, in every assembly file', async () => {
+    for (const name of ['comment.asm', 'COMMENT2.ASM', 'comment3.nasm']) {
+      const { document } = await open(name, 'bits 32\n');
+      await vscode.commands.executeCommand('editor.action.commentLine');
+      assert.equal(document.lineAt(0).text, '; bits 32', name);
+      await vscode.commands.executeCommand('editor.action.commentLine');
+      assert.equal(document.lineAt(0).text, 'bits 32', name);
+      await document.save();
+    }
+  });
+
+  it('knows that a new file with the template is assembly', async () => {
+    const document = await vscode.workspace.openTextDocument({ content: '' });
+    await vscode.window.showTextDocument(document);
+    await vscode.commands.executeCommand('asm.template');
+    const changed = vscode.window.activeTextEditor?.document;
+    assert.match(changed?.getText() ?? '', /global start/);
+    assert.equal(changed?.languageId, 'nasm32');
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+  });
+
+  it('adds the missing lines with one click, and the errors go away', async () => {
+    const text = program('  push eax\n  call [printf]').replace(/^(extern|import).*\n/gm, '');
+    const { document } = await open('missing.asm', text.replaceAll('\n', '\r\n'));
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(errorLines(document), ['  call [printf]', '  call [exit]']);
+    await fix(document, 'Add "extern printf" and "import printf msvcrt.dll"');
+    // The other error is still on its line, which is now lower.
+    assert.deepEqual(errorLines(document), ['  call [exit]']);
+    await fix(document, 'Add "extern exit" and "import exit msvcrt.dll"');
+    assert.deepEqual(errorLines(document), []);
+    assert.equal(document.getText().replaceAll('\r\n', '').includes('\n'), false);
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(problemsOf('missing.asm'), []);
+    assert.ok(existsSync(join(folder, 'missing.exe')));
+  });
+
+  it('keeps an error on its line while the user types, until it is solved', async () => {
+    const text = program('  nop').replace(/^import.*\n/m, '');
+    const editor = await open('typing.asm', text);
+    const { document } = editor;
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(errorLines(document), ['extern exit']);
+    await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), '; one\n; two\n'));
+    assert.deepEqual(errorLines(document), ['extern exit']);
+    await editor.edit((edit) => edit.delete(new vscode.Range(0, 0, 1, 0)));
+    assert.deepEqual(errorLines(document), ['extern exit']);
+    const [{ range }] = vscode.languages.getDiagnostics(document.uri);
+    await editor.edit((edit) => edit.insert(range.start, '; right above\n'));
+    assert.deepEqual(errorLines(document), ['extern exit']);
+    await editor.edit((edit) =>
+      edit.insert(document.lineAt(range.end.line + 1).range.end, '\n; below'),
+    );
+    assert.deepEqual(errorLines(document), ['extern exit']);
+    await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), 'import exit msvcrt.dll\n'));
+    assert.deepEqual(errorLines(document), []);
+  });
+
+  it('adds a missing "global" to the other file', async () => {
+    const part = join(folder, 'hidden.asm');
+    writeFileSync(part, 'bits 32\nsegment code use32 class=code\nhidden:\n  ret\n');
+    const text = program('  call hidden').replace('extern exit', 'extern exit, hidden');
+    const { document } = await open('usesHidden.asm', text);
+    await vscode.commands.executeCommand('asm.run');
+    await fix(document, 'Add "global hidden" to hidden.asm');
+    await vscode.window.showTextDocument(document);
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(problemsOf('usesHidden.asm'), []);
+    assert.match(readFileSync(part, 'utf8'), /^bits 32\nglobal hidden\n/);
+    assert.ok(existsSync(join(folder, 'usesHidden.exe')));
+  });
+
+  it('removes the hidden mark of a file with one click, also when it is saved again', async () => {
+    const editor = await open('mark.asm', '\ufeff' + program('  nop'));
+    const { document } = editor;
+    await vscode.commands.executeCommand('asm.run');
+    await editor.edit((edit) => edit.insert(document.lineAt(0).range.end, ' ; changed'));
+    await fix(document, 'Save as UTF-8 without BOM');
+    assert.deepEqual(errorLines(document), []);
+    const start = () => readFileSync(document.fileName).toString('latin1').slice(0, 17);
+    assert.equal(start(), 'bits 32 ; changed');
+    // VS Code needs a moment to see that the file has changed.
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await editor.edit((edit) => edit.insert(document.lineAt(0).range.end, ' again'));
+    await vscode.commands.executeCommand('asm.run');
+    assert.equal(start(), 'bits 32 ; changed');
+    assert.deepEqual(problemsOf('mark.asm'), []);
+  });
+
   it('explains a linker error', async () => {
     const editor = await open('nostart.asm', 'bits 32\nsegment code\n  nop\n');
     await vscode.commands.executeCommand('asm.run');
@@ -315,6 +404,31 @@ function countOllyDbg(program: string): number {
   return Number(
     execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' }),
   );
+}
+
+/** The text of every line that has an error. */
+function errorLines(document: vscode.TextDocument): string[] {
+  const problems = vscode.languages.getDiagnostics(document.uri);
+  return problems.map((problem) => document.lineAt(problem.range.start.line).text);
+}
+
+/** Chooses a fix from the lightbulb on the first error. */
+async function fix(document: vscode.TextDocument, title: string) {
+  const [problem] = vscode.languages.getDiagnostics(document.uri);
+  const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    document.uri,
+    problem.range,
+  );
+  const action = actions.find((item) => item.title === title);
+  assert.ok(action, `${title} is not in: ${actions.map((item) => item.title).join(', ')}`);
+  if (action.edit) {
+    assert.ok(await vscode.workspace.applyEdit(action.edit));
+  }
+  if (action.command) {
+    const { command, arguments: args = [] } = action.command;
+    await vscode.commands.executeCommand(command, ...(args as unknown[]));
+  }
 }
 
 function problemsOf(name: string): string[] {

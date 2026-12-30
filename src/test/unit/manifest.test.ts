@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 interface Contribution {
@@ -10,7 +10,11 @@ interface Contribution {
 
 interface Manifest {
   activationEvents?: string[];
+  main: string;
+  icon: string;
   contributes: {
+    languages: { id: string; extensions: string[]; configuration: string }[];
+    grammars: { language: string; path: string }[];
     commands: { command: string }[];
     keybindings: Contribution[];
     menus: Record<string, Contribution[]>;
@@ -74,6 +78,34 @@ describe('package.json', () => {
     const known = commands.map((item) => item.command);
     for (const item of [...keybindings, ...menuItems]) {
       assert.ok(known.includes(item.command), item.command);
+    }
+  });
+
+  it('has colors and comments for the files that it runs, and for no other ones', () => {
+    const { languages, grammars } = manifest.contributes;
+    assert.equal(languages.length, 1);
+    assert.deepEqual(languages[0].extensions, ['.asm', '.nasm']);
+    assert.equal(grammars[0].language, languages[0].id);
+  });
+
+  it('publishes every file that it refers to', () => {
+    const { languages, grammars } = manifest.contributes;
+    const included = readFileSync(join(root, '.vscodeignore'), 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('!'))
+      .map((line) => new RegExp(`^${line.slice(1).replace(/\./g, '\\.').replace('*', '[^/]+')}$`));
+    for (const file of [
+      manifest.main,
+      manifest.icon,
+      languages[0].configuration,
+      grammars[0].path,
+    ]) {
+      const path = file.replace(/^\.\//, '');
+      assert.ok(existsSync(join(root, path)), path);
+      assert.ok(
+        included.some((pattern) => pattern.test(path)),
+        `${path} is not in .vscodeignore`,
+      );
     }
   });
 

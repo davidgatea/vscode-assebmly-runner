@@ -12,7 +12,7 @@ import {
   outputFiles,
   type BuildResult,
 } from './build';
-import type { Problem } from './messages';
+import { ProblemList } from './problems';
 import { openOllyDbg, stopProgram, stopTree } from './processes';
 import { template } from './template';
 
@@ -40,7 +40,7 @@ class AssemblyRunner {
     'asm.template': insertTemplate,
   };
 
-  private readonly problems = vscode.languages.createDiagnosticCollection('asm');
+  private readonly problems: ProblemList;
   private readonly output = vscode.window.createOutputChannel('Assembly Runner');
   private terminal?: vscode.Terminal;
   /** Every .exe file that was started. One can still be starting when Stop looks for it. */
@@ -52,8 +52,8 @@ class AssemblyRunner {
   constructor(private readonly context: vscode.ExtensionContext) {
     // Remembered, so that Stop still works after VS Code reloads.
     this.programs = new Set(context.workspaceState.get<string[]>('programs'));
+    this.problems = new ProblemList(context);
     context.subscriptions.push(
-      this.problems,
       this.output,
       vscode.window.onDidChangeActiveTerminal(() => this.updateOwnTerminal()),
       vscode.window.onDidChangeActiveTextEditor(() => this.updateOwnTerminal()),
@@ -192,11 +192,7 @@ class AssemblyRunner {
   private report({ ok, problems, log }: BuildResult) {
     this.output.clear();
     this.output.append(log);
-    this.problems.clear();
-    for (const file of new Set(problems.map((problem) => problem.file))) {
-      const inFile = problems.filter((problem) => problem.file === file);
-      this.problems.set(vscode.Uri.file(file), inFile.map(toDiagnostic));
-    }
+    this.problems.show(problems);
     if (ok) {
       return;
     }
@@ -297,14 +293,6 @@ function quote(text: string): string {
   return `'${text.replace(/['‘’‚‛]/g, '$&$&')}'`;
 }
 
-function toDiagnostic({ line, message, severity }: Problem): vscode.Diagnostic {
-  return new vscode.Diagnostic(
-    new vscode.Range(line - 1, 0, line - 1, 1000),
-    message,
-    severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
-  );
-}
-
 async function insertTemplate() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
@@ -325,6 +313,8 @@ async function insertTemplate() {
   const everything = document.validateRange(new vscode.Range(0, 0, document.lineCount, 0));
   await editor.edit((edit) => edit.replace(everything, template));
   if (document.isUntitled) {
+    // It has no name yet that says what it is.
+    await vscode.languages.setTextDocumentLanguage(document, 'nasm32');
     void vscode.window.showInformationMessage(
       'To run it, save the file with a name like main.asm.',
     );

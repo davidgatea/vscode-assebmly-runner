@@ -2,11 +2,12 @@
 
 Write 32-bit NASM programs in VS Code, run them in the terminal and debug them in OllyDbg.
 
-![Setting the tools folder and debugging a program](images/usage.gif)
+![A program in VS Code, with its output in the terminal](images/run.png)
 
 - **Run** a program with `F6` and type its input in the terminal.
 - **Debug** it in OllyDbg with `F5`.
-- **See every error** on its line, with advice for the common ones.
+- **See every error** on its line, and fix the common ones with one click.
+- **Read your code easily**: instructions, registers, numbers and text have their own colors.
 - **Start quickly** with a template on `F7`.
 
 ## Getting started
@@ -71,6 +72,8 @@ They work in `.asm` and `.nasm` files. You can also use the buttons at the top r
 | Assembly Template | `F7`         | Replaces the file with a starter program                   |
 | Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
 
+`Ctrl+/` turns the selected lines into comments, and back.
+
 The program starts in the folder of its source file, so `fopen` finds the files that are next to it.
 
 ## Programs made of several files
@@ -122,17 +125,22 @@ NASM ignores this line, so the program still works everywhere else. The **Output
 
 Errors and warnings are underlined in the code and listed in the **Problems** panel. The full output of NASM and ALINK is in the **Output** panel, under **Assembly Runner**.
 
-![Two errors in the code and in the Problems panel](images/errors.png)
+To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If the extension knows what is missing, the first item adds it for you. Then press `F5` or `F6` again.
 
-| Message                                 | What to do                                                                                                                             |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Add "global start" and a "start:" label | The program must say where it begins. The template on `F7` shows how.                                                                  |
-| Add "import printf msvcrt.dll"          | A C function needs both `extern` and `import`. Your own function needs `extern` where you use it and `global` in the file that has it. |
-| Write "; link: double.asm"              | More than one file has the same function. See [Programs made of several files](#programs-made-of-several-files).                       |
-| Open and run main.asm                   | The open file is only a part of a program. Press `F5` or `F6` in the file that has `start:`.                                           |
-| Close the program: its .exe is in use   | The program is still running. Close it or press `Ctrl+Alt+M`.                                                                          |
-| Save the file as UTF-8 without BOM      | Click **UTF-8 with BOM** at the bottom right of VS Code, then choose **Save with Encoding** and **UTF-8**.                             |
-| Rename the file without diacritics      | NASM cannot open files with letters such as `ș` or `ț` in the name. Folders can have them.                                             |
+![The lightbulb menu on a line with a missing import](images/errors.png)
+
+| Message                                            | What to do                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Add "global start" and "start:"                    | The program must say where it begins. The template on `F7` shows how.                                            |
+| Add "bits 32"                                      | Without this line NASM makes 16-bit code, and the program crashes when it starts.                                |
+| Add "extern printf" and "import printf msvcrt.dll" | A C function needs both lines.                                                                                   |
+| Add "extern double"                                | The function is in another file of your program, so this file must ask for it.                                   |
+| Add "global double" to double.asm                  | The other file has the function, but does not share it yet.                                                      |
+| Write "; link: double.asm"                         | More than one file has the same function. See [Programs made of several files](#programs-made-of-several-files). |
+| Open and run main.asm                              | The open file is only a part of a program. Press `F5` or `F6` in the file that has `start:`.                     |
+| Close the program: its .exe is in use              | The program is still running. Close it or press `Ctrl+Alt+M`.                                                    |
+| Save the file as UTF-8 without BOM                 | The file starts with a hidden mark that NASM cannot read. The lightbulb removes it.                              |
+| Rename the file without diacritics                 | NASM cannot open files with letters such as `ș` or `ț` in the name. Folders can have them.                       |
 
 ## Settings
 
@@ -149,7 +157,7 @@ Errors and warnings are underlined in the code and listed in the **Problems** pa
 
 - Only 32-bit programs for NASM work. MASM, TASM and 16-bit DOS programs do not.
 - Only files in the same folder are linked. For a file in another folder, use `%include`. Assembly together with C is not supported.
-- The extension does not color the code. For that, install any extension for NASM or x86 assembly.
+- If you have another extension for assembly, VS Code uses the colors of only one. To choose, click the language at the bottom right (such as **NASM 32-bit**), then **Configure File Association for '.asm'**. `F5`, `F6` and the lightbulb work with both.
 - If `F5` and `F6` do nothing while the cursor is in the terminal, check your `terminal.integrated.commandsToSkipShell` setting. If you have your own list, add `asm.debug` and `asm.run` to it.
 
 ## Help
