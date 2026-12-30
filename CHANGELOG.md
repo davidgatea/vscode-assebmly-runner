@@ -5,6 +5,7 @@
 - Colors for NASM code. A misspelled instruction stays plain, so you see it at once.
 - `Ctrl+/` turns lines into comments, and back.
 - One-click fixes: click a red line and press `Ctrl+.` to add a missing `extern`, `import`, `global` or `start:`, to choose the file to link, or to save the file without BOM.
+- A program without `bits 32` is now an error with a fix. Before, it was built and then crashed without a message.
 - An unknown name such as `printf` now says which lines to add.
 - Errors stay on their lines while you type, and go away when you add what was missing.
 

@@ -2,7 +2,14 @@ import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, parse } from 'node:path';
 import { hasMark, type Fix } from './fixes';
-import { explainUndefined, parseAlink, parseNasm, unresolved, type Problem } from './messages';
+import {
+  explainUndefined,
+  findMissingBits,
+  parseAlink,
+  parseNasm,
+  unresolved,
+  type Problem,
+} from './messages';
 import {
   declared,
   findModule,
@@ -104,6 +111,7 @@ export async function build(
       `-I${join(root, 'nasm')}\\`,
     ]);
     const found = parseNasm(stderr, part.file);
+    const missingBits = [findMissingBits(part)].filter((problem) => problem !== undefined);
     if (code !== 0) {
       const all = files ?? (await readSources(folder));
       const isElsewhere = (name: string) =>
@@ -111,16 +119,16 @@ export async function build(
       const explained = explainName(found, part.file, stderr)
         .map((problem) => explainUndefined(problem, part, isElsewhere))
         .map(explainMark);
-      problems.push(...(await Promise.all(explained)));
+      problems.push(...(await Promise.all(explained)), ...missingBits);
       return false;
     }
-    problems.push(...found);
+    problems.push(...found, ...missingBits);
     if (!existsSync(obj)) {
       // NASM reads "ă" as "a", so it can build aa.asm when it is asked for ăa.asm.
       problems.push(badName(part.file));
       return false;
     }
-    return true;
+    return missingBits.length === 0;
   };
 
   const link = () =>

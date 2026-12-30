@@ -132,6 +132,7 @@ To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If th
 | Message                                            | What to do                                                                                                       |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Add "global start" and "start:"                    | The program must say where it begins. The template on `F7` shows how.                                            |
+| Add "bits 32"                                      | Without this line NASM makes 16-bit code, and the program crashes when it starts.                                |
 | Add "extern printf" and "import printf msvcrt.dll" | A C function needs both lines.                                                                                   |
 | Add "extern double"                                | The function is in another file of your program, so this file must ask for it.                                   |
 | Add "global double" to double.asm                  | The other file has the function, but does not share it yet.                                                      |

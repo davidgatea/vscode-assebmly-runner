@@ -1,5 +1,5 @@
 import { basename, dirname, resolve } from 'node:path';
-import { addText, insertions, missingLines, type Fix } from './fixes';
+import { addText, insertions, isCode, missingLines, type Fix } from './fixes';
 import { declared, type Advice, type Source } from './modules';
 import { cFunctions } from './msvcrt';
 
@@ -105,6 +105,20 @@ function explain(reason: string, name: string | undefined, { file, code }: Sourc
     return { message: 'Close the program: its .exe is in use, or read-only.' };
   }
   return { message: reason };
+}
+
+/**
+ * NASM makes 16-bit code without "bits 32", also in a segment with "use32". It says nothing about it,
+ * and the program crashes when it starts. An include file can have the line too.
+ */
+export function findMissingBits({ file, code }: Source): Problem | undefined {
+  const add = ['bits 32'];
+  const line = code.split(/\r?\n/).findIndex((text) => isCode.test(text)) + 1;
+  if (line === 0 || /^\s*%include\b/im.test(code) || missingLines(code, add).length === 0) {
+    return undefined;
+  }
+  const message = `${addText(add)}: without it, the program crashes when it starts.`;
+  return { file, line, severity: 'error', message, fixes: [{ file, add }] };
 }
 
 /**

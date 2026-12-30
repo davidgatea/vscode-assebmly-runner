@@ -429,6 +429,8 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
         ['extern printf', imports[1], 'extern exit', imports[0]],
       ],
       ['"global start"', without('global start'), ['global start']],
+      ['"bits 32"', without('bits 32'), ['bits 32']],
+      ['"bits 32" and an import', without('bits 32', imports[1]), ['bits 32', imports[1]]],
       ['"start:"', without('global start', 'start:'), ['global start', 'start:']],
     ] as const) {
       it(`make a program run that lacks ${name}`, async () => {
@@ -473,6 +475,44 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
       assert.deepEqual(await fixAll(source), ['; link: a.asm']);
       const { stdout } = await run(outputFiles(source).exe, [], folder);
       assert.equal(stdout, 'Hello 42\r\n');
+    });
+
+    it('add "bits 32" to the file that needs it', async () => {
+      const source = write(
+        'main.asm',
+        hello
+          .replace('push dword 42', 'call answer\n  push eax')
+          .replace('extern', 'extern answer,'),
+      );
+      const module = write(
+        'part.asm',
+        'global answer\nsegment code use32 class=code\nanswer:\n  mov eax, 42\n  ret\n',
+      );
+      const { problems } = await build(source, tools, options);
+      assert.deepEqual(
+        problems.map(({ file, line, fixes }) => ({ file, line, fixes })),
+        [{ file: module, line: 2, fixes: [{ file: module, add: ['bits 32'] }] }],
+      );
+      assert.deepEqual(await fixAll(source), ['bits 32']);
+      const { stdout } = await run(outputFiles(source).exe, [], folder);
+      assert.equal(stdout, 'Hello 42\r\n');
+    });
+
+    it('do not ask for "bits 32" where it is not needed', async () => {
+      write('head.inc', 'bits 32\n');
+      for (const head of ['[BITS 32]', '  Bits  32 ; mode', 'use32', '%include "head.inc"']) {
+        const source = write('main.asm', hello.replace('bits 32', head));
+        const result = await build(source, tools, options);
+        assert.deepEqual(result.problems, [], head);
+        const { stdout } = await run(outputFiles(source).exe, [], folder);
+        assert.equal(stdout, 'Hello 42\r\n', head);
+      }
+      const source = write(
+        'main.asm',
+        hello.replace('push dword 42', 'push dword [n]').replace('extern', 'extern n,'),
+      );
+      write('data.asm', 'global n\nsegment data use32 class=data\nn dd 42\n');
+      assert.deepEqual((await build(source, tools, options)).problems, []);
     });
 
     it('do not use a name from another program', async () => {

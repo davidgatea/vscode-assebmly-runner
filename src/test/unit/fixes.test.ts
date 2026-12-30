@@ -35,6 +35,14 @@ describe('insertions', () => {
     );
   });
 
+  it('writes "bits 32" above everything', () => {
+    assert.equal(
+      addLines('; my program\nglobal start\nsegment code\n', ['bits 32']),
+      'bits 32\n; my program\nglobal start\nsegment code\n',
+    );
+    assert.equal(addLines('[bits 32]\n', ['bits 32']), '[bits 32]\n');
+  });
+
   it('writes only what is not there yet', () => {
     const code = 'extern exit, printf\nimport exit msvcrt.dll\n';
     assert.equal(
