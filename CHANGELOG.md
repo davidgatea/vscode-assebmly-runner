@@ -1,5 +1,21 @@
 # Change Log
 
+### 0.2.0
+
+- `F5`, `F6` and `F7` now only work in `.asm` and `.nasm` files. Before, they replaced the normal keys in every file type.
+- All errors and warnings are shown, on the right lines and in the right files. Before, only the first one was.
+- When linking fails, the message now says why. Before, it only said "Command failed".
+- Programs now build in folders with letters such as `ș`, `ț` and `ă`.
+- Files with more than one dot in the name, such as `lab.1.asm`, now build.
+- `%include` now finds files next to the source file.
+- Run now works when the default terminal is Command Prompt or Git Bash.
+- Stop and Run no longer close other programs that have the same name, or an OllyDbg that you opened yourself.
+- The extension no longer writes to your settings when you switch tabs, and removes the two settings it left there.
+- Run now also follows the settings that delete the `.lst` and `.obj` files.
+- The tools folder is checked every time, and you are asked again if it was moved.
+- The output of NASM and ALINK is in the Output panel.
+- Removed the setting `asm.showRunCommandInExplorerContextMenu`, which did nothing.
+
 ### 0.1.2
 
 - Fixed the run command.
@@ -42,7 +58,7 @@
 
 ### 0.0.2
 
-- Fiexed the issue with the extension not working on some systems.
+- Fixed the issue with the extension not working on some systems.
 
 ### 0.0.1
 

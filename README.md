@@ -1,27 +1,57 @@
-# Assembly for OllyDbg
+# Assembly Runner
 
-This extension adds support for assembly language to OllyDbg.
+Write 32-bit NASM programs in VS Code, run them in the terminal and debug them in OllyDbg.
+
+![Usage](images/usage.gif)
 
 ## Requirements
 
-Windows operating system is required to run OllyDbg.
+- Windows. OllyDbg does not run on other systems.
+- The assembly tools: [download ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) and unzip it.
 
-Asm Tools for OllyDbg is required to be downloaded. It can be downloaded from [here](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip)
-
-You need to set the path of the Asm Tools in the settings of the extension.
-
-![Usage](https://github.com/davidg0022/vscode-assebmly-runner/raw/HEAD/images/usage.gif)
-
-## Features
-
-- Run assmbly code file of current active Text Editor
-- Debugging assembly code in OllyDbg.
-- Build assembly code using nasm.
-- Option to hide the executable file while debugging.
+The first time you run a program, the extension asks for the tools folder. Give it the folder that contains the `nasm` and `ollydbg` folders. You can change it later in the settings, under **Asm: Executable Path**.
 
 ## Usage
 
-- Open a assembly code file in the editor.
-- Press the play button in the toolbar or press `F5` to debug the code in OllyDbg.
-- Press the stop button in the toolbar or press `F6` to stop the debugger and the executable files.
-- Right click on the editor to see the context menu and select `Assembly template` to insert a template of assembly code in the editor (or press `F7`).
+Open an `.asm` or `.nasm` file, then use the keys, the buttons at the top right, or the right-click menu.
+
+| Command           | Key          | What it does                                               |
+| ----------------- | ------------ | ---------------------------------------------------------- |
+| Debug Code        | `F5`         | Builds the file and opens it in OllyDbg                    |
+| Run Code          | `F6`         | Builds the file and runs it in the terminal                |
+| Assembly Template | `F7`         | Fills the file with a starter program                      |
+| Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
+
+Errors and warnings are underlined in the code and listed in the **Problems** panel. The full output of NASM and ALINK is in the **Output** panel, under **Assembly Runner**.
+
+## Settings
+
+| Setting                                 | Default | What it does                                          |
+| --------------------------------------- | ------- | ----------------------------------------------------- |
+| `asm.executablePath`                    |         | The assembly tools folder                             |
+| `asm.showTerminalInDebugMode`           | `false` | Gives the program a console window while you debug it |
+| `asm.showRunCommandInEditorContextMenu` | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu    |
+| `asm.deleteLstFileAfterRun`             | `true`  | Deletes the `.lst` file after running or debugging    |
+| `asm.deleteObjFileAfterRun`             | `true`  | Deletes the `.obj` file after running or debugging    |
+| `asm.deleteExeFileAfterRun`             | `true`  | Deletes the `.exe` file after debugging               |
+
+## Common problems
+
+- **`Unresolved external start`**: the program needs `global start` and a `start:` label where it begins.
+- **`Unresolved external printf`** (or another function): add `import printf msvcrt.dll`.
+- **NASM cannot open the file**: rename it without diacritics such as `ș` or `ț`. Folders can have them.
+- **MASM, TASM and 16-bit DOS programs** do not work. The code must be written for NASM, with `bits 32`.
+
+## Development
+
+You need Windows and Node.js 22 or newer.
+
+```sh
+npm install
+set ASM_TOOLS=C:\asm_tools
+npm test
+```
+
+`npm test` checks the code style, builds real programs with NASM and ALINK, and tries the commands in a separate copy of VS Code. Without `ASM_TOOLS`, the tests that need the tools are skipped or fail.
+
+`npm run package` makes the `.vsix` file.

@@ -1,0 +1,98 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { basename, dirname, join, normalize, parse } from 'node:path';
+import { parseAlink, parseNasm, type Problem } from './messages';
+import { run } from './processes';
+
+export const nasm = join('nasm', 'nasm.exe');
+export const alink = join('nasm', 'ALINK.EXE');
+export const ollydbg = join('ollydbg', 'ollydbg.exe');
+
+export interface BuildResult {
+  ok: boolean;
+  problems: Problem[];
+  /** The commands and everything they printed. */
+  log: string;
+}
+
+/** Tidies a folder path that was typed or pasted: no quotes and no trailing backslash. */
+export function cleanToolsPath(typed: string): string {
+  const path = typed.trim().replace(/^"(.*)"$/, '$1');
+  return path && normalize(path).replace(/(?<!:)\\+$/, '');
+}
+
+export function missingTools(root: string, needed = [nasm, alink, ollydbg]): string[] {
+  return needed.filter((tool) => !existsSync(join(root, tool)));
+}
+
+export function outputFiles(source: string) {
+  const { dir, name } = parse(source);
+  const base = join(dir, name);
+  return { lst: `${base}.lst`, obj: `${base}.obj`, exe: `${base}.exe` };
+}
+
+/**
+ * Assembles and links one file. NASM and ALINK run inside the folder of the source and only get
+ * file names, because they cannot open a path with letters outside the Windows code page (ș, ț).
+ */
+export async function build(
+  source: string,
+  root: string,
+  options: { consoleWindow: boolean },
+): Promise<BuildResult> {
+  const folder = dirname(source);
+  const files = outputFiles(source);
+  // ".\" keeps a name like "-x.asm" or "@x.asm" from being read as an option.
+  const local = (file: string) => `.\\${basename(file)}`;
+  let log = '';
+
+  const start = async (tool: string, args: string[]) => {
+    const program = join(root, tool);
+    const result = await run(program, args, folder);
+    log += [`> ${[program, ...args].join(' ')}`, result.stdout, result.stderr, ''].join('\n');
+    return result;
+  };
+
+  const assembled = await start(nasm, [
+    '-fobj',
+    local(source),
+    '-o',
+    local(files.obj),
+    '-l',
+    local(files.lst),
+    // NASM needs the backslash at the end.
+    `-I${join(root, 'nasm')}\\`,
+  ]);
+  const problems = parseNasm(assembled.stderr, source);
+  if (assembled.code !== 0) {
+    return { ok: false, problems: explainName(problems, source, assembled.stderr), log };
+  }
+
+  const linked = await start(alink, [
+    '-oPE',
+    ...(options.consoleWindow ? ['-subsys', 'console'] : []),
+    '-entry',
+    'start',
+    // Without this, ALINK links "lab.1.obj" to "lab.1" instead of "lab.1.exe".
+    '-o',
+    local(files.exe),
+    local(files.obj),
+  ]);
+  if (linked.code !== 0) {
+    problems.push(...parseAlink(linked.stdout, source, await readFile(source, 'utf8')));
+  }
+  return { ok: linked.code === 0, problems, log };
+}
+
+function explainName(problems: Problem[], source: string, output: string): Problem[] {
+  const name = basename(source);
+  if (/unable to open (in|out)put file/.test(output) && /[^\x20-\x7e]/.test(name)) {
+    const message = `NASM cannot open "${name}". Rename it without diacritics or special letters.`;
+    return [{ file: source, line: 1, severity: 'error', message }];
+  }
+  if (problems.length === 0) {
+    const message = output.trim() || 'NASM failed and gave no reason.';
+    return [{ file: source, line: 1, severity: 'error', message }];
+  }
+  return problems;
+}

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { run, stopProgram, stopTree } from '../../processes';
+
+const ping = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE');
+
+describe('run', () => {
+  it('returns the output and exit code, also when the program fails', async () => {
+    const script = 'console.log("out"); console.error("err"); process.exit(3)';
+    const result = await run(process.execPath, ['-e', script], tmpdir());
+    assert.equal(result.code, 3);
+    assert.equal(result.stdout.trim(), 'out');
+    assert.equal(result.stderr.trim(), 'err');
+  });
+
+  it('passes special characters through unchanged', async () => {
+    const args = ['a b', 'c&d', '%PATH%', "it's", 'x"y', 'end\\'];
+    const script = 'console.log(JSON.stringify(process.argv.slice(1)))';
+    const result = await run(process.execPath, ['-e', script, ...args], tmpdir());
+    assert.deepEqual(JSON.parse(result.stdout), args);
+  });
+
+  it('rejects when the program does not exist', async () => {
+    await assert.rejects(run(join(tmpdir(), 'no-such-program.exe'), [], tmpdir()), /ENOENT/);
+  });
+});
+
+(process.platform === 'win32' ? describe : describe.skip)('stopping programs', () => {
+  let folder: string;
+  let started: ChildProcess[];
+
+  /** Starts a program that keeps running, as `<folder>/<name>/program.exe`. */
+  async function start(name: string): Promise<{ exe: string; child: ChildProcess }> {
+    const exe = join(folder, name, 'program.exe');
+    mkdirSync(join(folder, name));
+    copyFileSync(ping, exe);
+    const child = spawn(exe, ['-n', '60', '127.0.0.1'], { stdio: 'ignore' });
+    started.push(child);
+    await once(child, 'spawn');
+    return { exe, child };
+  }
+
+  beforeEach(() => {
+    started = [];
+    folder = mkdtempSync(join(tmpdir(), "asm runner's ș & test "));
+  });
+
+  afterEach(async () => {
+    for (const child of started) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill();
+        await once(child, 'exit');
+      }
+    }
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('stops only the program at that path, not others with the same name', async () => {
+    const mine = await start('mine');
+    const other = await start('other');
+    await stopProgram(mine.exe);
+    rmSync(mine.exe);
+    assert.equal(other.child.exitCode, null);
+  });
+
+  it('does nothing when the program is not running or does not exist', async () => {
+    await stopProgram(join(folder, 'missing.exe'));
+  });
+
+  it('stops a process by id', async () => {
+    const { child, exe } = await start('tree');
+    assert.ok(child.pid);
+    await stopTree(child.pid);
+    rmSync(exe, { maxRetries: 5 });
+  });
+});
