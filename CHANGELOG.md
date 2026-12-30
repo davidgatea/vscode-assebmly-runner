@@ -1,23 +1,32 @@
 # Change Log
 
-### 0.2.0
+### 0.2.0 (2026-12-30)
+
+#### New
+
+- All errors and warnings are shown, on the right lines and in the right files. Before, only the first one was.
+- Common errors now say what to do, for example when `global start` or an `import` is missing, or when the file is saved as UTF-8 with BOM.
+- When linking fails, the message says why. Before, it only said "Command failed".
+- While you debug, the program has a console window, so you can type input and see the output. To hide it, turn off `asm.showTerminalInDebugMode`.
+- The output of NASM and ALINK is in the Output panel.
+
+#### Changed
 
 - `F5`, `F6` and `F7` now only work in `.asm` and `.nasm` files. Before, they replaced the normal keys in every file type.
-- All errors and warnings are shown, on the right lines and in the right files. Before, only the first one was.
-- When linking fails, the message now says why. Before, it only said "Command failed".
-- Programs now build in folders with letters such as `ș`, `ț` and `ă`.
-- Run now starts the program in the folder of its source file, as Debug does, so both find the same files.
-- Files with more than one dot in the name, such as `lab.1.asm`, now build.
-- `%include` now finds files next to the source file.
-- Run now works when the default terminal is Command Prompt or Git Bash.
 - `F5` and `F6` also work while the cursor is in the terminal of the last run.
-- Run, Debug and Stop no longer close every OllyDbg and every program with the same name. They close only your program and the OllyDbg that has it open.
-- The extension no longer writes to your settings when you switch tabs. You can delete `asm.showRunIconInEditorTitleMenu` and `asm.showStopIconInEditorTitleMenu` from them.
-- While you debug, the program now has a console window by default, so you can type input and see the output. To hide it, turn off `asm.showTerminalInDebugMode`.
 - Run now deletes the `.lst` and `.obj` files, as Debug already did. A failed build deletes them too. To keep them, turn off `asm.deleteLstFileAfterRun` and `asm.deleteObjFileAfterRun`.
 - The tools folder is checked every time, and you are asked again if it was moved.
-- The output of NASM and ALINK is in the Output panel.
+- The extension no longer writes to your settings when you switch tabs. You can delete `asm.showRunIconInEditorTitleMenu` and `asm.showStopIconInEditorTitleMenu` from them.
 - Removed the setting `asm.showRunCommandInExplorerContextMenu`, which did nothing.
+
+#### Fixed
+
+- Programs now build in folders with letters such as `ș`, `ț` and `ă`.
+- Files with more than one dot in the name, such as `lab.1.asm`, now build.
+- `%include` now finds files next to the source file.
+- Run now starts the program in the folder of its source file, as Debug does, so both find the same files.
+- Run now works when the default terminal is Command Prompt or Git Bash.
+- Run, Debug and Stop no longer close every OllyDbg and every program with the same name. They close only your program and the OllyDbg that has it open.
 
 ### 0.1.2
 

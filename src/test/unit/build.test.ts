@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, cleanToolsPath, missingTools, outputFiles } from '../../build';
@@ -156,6 +165,16 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
     const result = await build(source, tools, { consoleWindow: true });
     assert.equal(result.ok, false);
     assert.match(result.problems[0].message, /rename/i);
+  });
+
+  it('builds the example from the README, which reads a number', async () => {
+    const readme = readFileSync(join(__dirname, '../../../README.md'), 'utf8');
+    const example = /```nasm\r?\n([^]*?)```/.exec(readme)?.[1] ?? '';
+    const source = write('main.asm', example);
+    const result = await build(source, tools, { consoleWindow: true });
+    assert.deepEqual(result.problems, []);
+    const { stdout } = spawnSync(outputFiles(source).exe, { input: '21\r\n', encoding: 'utf8' });
+    assert.match(stdout, /Twice n is 42/);
   });
 
   it('says how to save a file that starts with a byte order mark', async () => {
