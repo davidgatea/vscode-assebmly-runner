@@ -1,5 +1,5 @@
 import { exec, execFile, spawn } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { open, realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { sameName } from './modules';
 
@@ -55,7 +55,8 @@ export async function stopTree(pid: number): Promise<void> {
 
 /**
  * Stops the program at this path, if it is running. It goes by the full path because the name alone
- * can belong to something else: code.asm must not close VS Code. An OllyDbg that has the program open
+ * can belong to something else: code.asm must not close VS Code. Windows can know the program by
+ * another path to the same folder, for example without the "~1" of a short name. An OllyDbg that has the program open
  * is closed too, because it keeps the file locked.
  */
 export async function stopProgram(exe: string): Promise<void> {
@@ -64,13 +65,15 @@ export async function stopProgram(exe: string): Promise<void> {
   }
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    $programs = Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:ASM_RUNNER_EXE
+    $programs = Get-CimInstance Win32_Process | Where-Object ExecutablePath -in $env:ASM_RUNNER_EXE, $env:ASM_RUNNER_REAL
     $debuggers = Get-Process -Id $programs.ParentProcessId | Where-Object Name -eq 'ollydbg'
     $ids = @($debuggers.Id) + @($programs.ProcessId) | Where-Object { $_ }
     Stop-Process -Force -Id $ids
     Wait-Process -Timeout 5 -Id $ids`;
+  // The program can end, and its file go away, at any moment.
+  const real = await realpath(exe).catch(() => exe);
   await run(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], system32, {
-    env: { ...process.env, ASM_RUNNER_EXE: exe },
+    env: { ...process.env, ASM_RUNNER_EXE: exe, ASM_RUNNER_REAL: real },
   });
 }
 

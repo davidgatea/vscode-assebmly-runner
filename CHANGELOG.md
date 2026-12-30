@@ -7,6 +7,7 @@
 - `Ctrl+click` or `F12` on a name jumps to the line that defines it, also in another file.
 - New one-click fixes: a missing size, such as `mov dword [total], 5`, and missing brackets, such as `call [printf]`.
 - Removing the hidden mark (BOM) of a file no longer fails when another program is reading the file.
+- `F5` and `F6` now also stop the last run when the folder has a short or linked path. Before, the message was that the `.exe` is in use.
 
 ### 0.4.0 (2026-12-31)
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run, stopProgram, stopTree, whenFree } from '../../processes';
@@ -89,6 +89,13 @@ describe('whenFree', () => {
     await stopProgram(mine.exe);
     rmSync(mine.exe);
     assert.equal(other.child.exitCode, null);
+  });
+
+  it('stops the program when its folder has another path too', async () => {
+    const { exe } = await start('mine');
+    symlinkSync(join(folder, 'mine'), join(folder, 'link'), 'junction');
+    await stopProgram(join(folder, 'link', 'program.exe'));
+    rmSync(exe);
   });
 
   it('closes an OllyDbg that has the program open, because it would keep the file locked', async () => {
