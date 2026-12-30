@@ -1,5 +1,9 @@
 # Change Log
 
+### Unreleased
+
+- New icon.
+
 ### 0.2.0 (2026-12-30)
 
 #### New
