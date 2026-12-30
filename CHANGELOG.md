@@ -1,7 +1,10 @@
 # Change Log
 
-### Unreleased
+### 0.3.0
 
+- Programs made of several files: if a program uses something from another `.asm` file in the same folder, that file is built and linked too.
+- If more than one file has it, choose with a comment such as `; link: double.asm`.
+- The first run helps you download the tools, and you choose their folder instead of typing its path.
 - New icon.
 
 ### 0.2.0 (2026-12-30)

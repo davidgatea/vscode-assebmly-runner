@@ -16,6 +16,7 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 | ------------------ | ---------------------------------------------------------- |
 | `src/extension.ts` | The commands, the terminal and everything else in VS Code  |
 | `src/build.ts`     | Builds a program with NASM and ALINK                       |
+| `src/modules.ts`   | Finds the other files that a program needs                 |
 | `src/messages.ts`  | Turns the output of NASM and ALINK into errors with a line |
 | `src/processes.ts` | Starts and stops programs and OllyDbg                      |
 | `src/template.ts`  | The program that `F7` inserts                              |
