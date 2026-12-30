@@ -12,6 +12,7 @@
 - `F5` and `F6` also work while the cursor is in the terminal of the last run.
 - Run, Debug and Stop no longer close every OllyDbg and every program with the same name. They close only your program and the OllyDbg that has it open.
 - The extension no longer writes to your settings when you switch tabs. You can delete `asm.showRunIconInEditorTitleMenu` and `asm.showStopIconInEditorTitleMenu` from them.
+- While you debug, the program now has a console window by default, so you can type input and see the output. To hide it, turn off `asm.showTerminalInDebugMode`.
 - Run now deletes the `.lst` and `.obj` files, as Debug already did. A failed build deletes them too. To keep them, turn off `asm.deleteLstFileAfterRun` and `asm.deleteObjFileAfterRun`.
 - The tools folder is checked every time, and you are asked again if it was moved.
 - The output of NASM and ALINK is in the Output panel.

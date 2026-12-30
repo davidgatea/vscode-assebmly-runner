@@ -94,7 +94,7 @@ class AssemblyRunner {
 
   private async debug() {
     const built = await this.build([nasm, alink, ollydbg], (settings) =>
-      settings.get('asm.showTerminalInDebugMode', false),
+      settings.get('asm.showTerminalInDebugMode', true),
     );
     if (!built) {
       return;

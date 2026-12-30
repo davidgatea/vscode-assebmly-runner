@@ -149,7 +149,7 @@
         },
         "asm.showTerminalInDebugMode": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Whether the program has a console window while it is debugged.",
           "scope": "resource"
         },

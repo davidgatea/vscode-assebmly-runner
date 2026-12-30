@@ -22,6 +22,8 @@ Open an `.asm` or `.nasm` file, then use the keys, the buttons at the top right,
 | Assembly Template | `F7`         | Fills the file with a starter program                      |
 | Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
 
+While you debug, the program has its own black console window for `printf` and `scanf`. OllyDbg pauses the program at the start: press `F9` in OllyDbg to run it, then type in the console.
+
 Errors and warnings are underlined in the code and listed in the **Problems** panel. The full output of NASM and ALINK is in the **Output** panel, under **Assembly Runner**.
 
 ## Settings
@@ -29,7 +31,7 @@ Errors and warnings are underlined in the code and listed in the **Problems** pa
 | Setting                                 | Default | What it does                                          |
 | --------------------------------------- | ------- | ----------------------------------------------------- |
 | `asm.executablePath`                    |         | The assembly tools folder                             |
-| `asm.showTerminalInDebugMode`           | `false` | Gives the program a console window while you debug it |
+| `asm.showTerminalInDebugMode`           | `true`  | Gives the program a console window while you debug it |
 | `asm.showRunCommandInEditorContextMenu` | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu    |
 | `asm.deleteLstFileAfterRun`             | `true`  | Deletes the `.lst` file after running or debugging    |
 | `asm.deleteObjFileAfterRun`             | `true`  | Deletes the `.obj` file after running or debugging    |

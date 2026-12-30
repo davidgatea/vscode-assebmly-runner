@@ -168,6 +168,7 @@ describe('Assembly Runner', () => {
     void vscode.commands.executeCommand('asm.debug');
     const exe = join(folder, 'debug.exe');
     await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
+    assert.ok(hasConsole(exe), 'there is no window to type input in');
     const start = Date.now();
     await vscode.commands.executeCommand('asm.stop');
     assert.ok(Date.now() - start < 5000, 'Stop had to wait for OllyDbg');
@@ -194,6 +195,13 @@ describe('Assembly Runner', () => {
     assert.deepEqual(readSettings(), settingsAtStart);
   });
 });
+
+/** Whether Windows gives the program a console window. It says so in the header of the .exe. */
+function hasConsole(exe: string): boolean {
+  const bytes = readFileSync(exe);
+  const header = bytes.readUInt32LE(0x3c);
+  return bytes.readUInt16LE(header + 92) === 3;
+}
 
 /** How many OllyDbg windows have this program open. */
 function countOllyDbg(program: string): number {
