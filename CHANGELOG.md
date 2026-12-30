@@ -1,6 +1,6 @@
 # Change Log
 
-### 0.3.0
+### 0.3.0 (2026-12-30)
 
 - Programs made of several files: if a program uses something from another `.asm` file in the same folder, that file is built and linked too.
 - If more than one file has it, choose with a comment such as `; link: double.asm`.
