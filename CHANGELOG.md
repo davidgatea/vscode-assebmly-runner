@@ -1,6 +1,6 @@
 # Change Log
 
-### 0.4.0
+### 0.4.0 (2026-12-31)
 
 - Colors for NASM code. A misspelled instruction stays plain, so you see it at once.
 - `Ctrl+/` turns lines into comments, and back.
