@@ -64,6 +64,13 @@ describe('parseNasm', () => {
     ]);
   });
 
+  it('recognises the source when NASM garbles the accents in its name', () => {
+    const output = '.\\tem\ufffd.asm:4: error: oops\r\n.\\other\ufffd.inc:5: error: oops\r\n';
+    const [inSource, inOther] = parseNasm(output, 'C:\\a\\temé.asm');
+    assert.equal(inSource.file, 'C:\\a\\temé.asm');
+    assert.notEqual(inOther.file, 'C:\\a\\temé.asm');
+  });
+
   it('returns nothing for clean output', () => {
     assert.deepEqual(parseNasm('', 'C:\\a\\b.asm'), []);
   });
@@ -95,7 +102,7 @@ describe('parseAlink', () => {
     const problems = parseAlink(output, 'C:\\a\\b.asm', source);
     assert.equal(problems.length, 1);
     assert.match(problems[0].message, /Error writing to file C:\\a\\b\.exe/);
-    assert.match(problems[0].message, /still running/);
+    assert.match(problems[0].message, /still be running/);
   });
 
   it('passes on a message it does not know', () => {

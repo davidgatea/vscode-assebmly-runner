@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export interface Result {
   code: number;
@@ -38,21 +38,46 @@ export async function stopTree(pid: number): Promise<void> {
 
 /**
  * Stops the program at this path, if it is running. It goes by the full path because the name alone
- * can belong to something else: code.asm must not close VS Code.
+ * can belong to something else: code.asm must not close VS Code. An OllyDbg that has the program open
+ * is closed too, because it keeps the file locked.
  */
 export async function stopProgram(exe: string): Promise<void> {
   if (!(await isRunning(exe))) {
     return;
   }
-  const script =
-    'Get-Process | Where-Object Path -eq $env:ASM_RUNNER_EXE | ' +
-    'ForEach-Object { Stop-Process -Force -InputObject $_; $_.WaitForExit(5000) }';
+  const script = `
+    $ErrorActionPreference = 'SilentlyContinue'
+    $programs = Get-CimInstance Win32_Process | Where-Object ExecutablePath -eq $env:ASM_RUNNER_EXE
+    $debuggers = Get-Process -Id $programs.ParentProcessId | Where-Object Name -eq 'ollydbg'
+    $ids = @($debuggers.Id) + @($programs.ProcessId) | Where-Object { $_ }
+    Stop-Process -Force -Id $ids
+    Wait-Process -Timeout 5 -Id $ids`;
   await run(
     join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', script],
     system32,
     { ...process.env, ASM_RUNNER_EXE: exe },
   );
+}
+
+/** Opens a program in OllyDbg. `closed` is done when the user or `stopTree` closes OllyDbg. */
+export function openOllyDbg(ollydbg: string, exe: string): { pid?: number; closed: Promise<void> } {
+  const cwd = dirname(exe);
+  // Detached, so that OllyDbg stays open when VS Code reloads.
+  const child = spawn(ollydbg, [exe], { cwd, detached: true, stdio: 'ignore' });
+  child.unref();
+  const closed = new Promise<void>((resolve, reject) => {
+    child.once('exit', () => resolve());
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EACCES') {
+        // OllyDbg is set to run as administrator. Only the shell can ask the user for permission.
+        exec(`"${ollydbg}" "${exe}"`, { cwd }, () => resolve());
+      } else {
+        reject(error);
+      }
+    });
+  });
+  return { pid: child.pid, closed };
 }
 
 /** Windows does not let anyone write to the .exe file of a running program. */

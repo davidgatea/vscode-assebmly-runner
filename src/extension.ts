@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 import {
   alink,
@@ -13,7 +12,7 @@ import {
   type BuildResult,
 } from './build';
 import type { Problem } from './messages';
-import { stopProgram, stopTree } from './processes';
+import { openOllyDbg, stopProgram, stopTree } from './processes';
 import { template } from './template';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -33,8 +32,8 @@ function warn() {
 
 class AssemblyRunner {
   readonly commands = {
-    'asm.run': () => this.run(),
-    'asm.debug': () => this.debug(),
+    'asm.run': () => this.once(() => this.run()),
+    'asm.debug': () => this.once(() => this.debug()),
     'asm.stop': () => this.stop(),
     'asm.template': insertTemplate,
   };
@@ -45,7 +44,8 @@ class AssemblyRunner {
   /** The .exe file that was started last. */
   private program?: string;
   /** The open OllyDbg. `closed` is done when it is gone and its files are deleted. */
-  private debugger?: { pid: number; closed: Promise<void> };
+  private debugger?: { pid?: number; closed: Promise<void> };
+  private busy = false;
 
   constructor(context: vscode.ExtensionContext) {
     context.subscriptions.push(this.problems, this.output);
@@ -83,32 +83,47 @@ class AssemblyRunner {
       return;
     }
     const { source, exe, root } = built;
-    const child = spawn(join(root, ollydbg), [exe], { cwd: dirname(exe), stdio: 'ignore' });
-    const closed = new Promise<void>((resolve) => {
-      child.once('error', (error) => {
-        void vscode.window.showErrorMessage(`OllyDbg could not start: ${error.message}`);
-        resolve();
-      });
-      child.once('exit', () => resolve());
-    }).then(async () => {
-      this.debugger = undefined;
-      await vscode.commands.executeCommand('setContext', 'asm.debugging', false);
-      await this.deleteFiles(source, ['lst', 'obj', 'exe']);
-    });
-    if (child.pid !== undefined) {
-      this.debugger = { pid: child.pid, closed };
-      await vscode.commands.executeCommand('setContext', 'asm.debugging', true);
-    }
+    const { pid, closed } = openOllyDbg(join(root, ollydbg), exe);
+    const session = {
+      pid,
+      closed: closed
+        .catch((error: Error) => {
+          void vscode.window.showErrorMessage(`OllyDbg could not start: ${error.message}`);
+        })
+        .then(() => this.deleteFiles(source, ['lst', 'obj', 'exe']))
+        .then(async () => {
+          if (this.debugger === session) {
+            this.debugger = undefined;
+            await vscode.commands.executeCommand('setContext', 'asm.debugging', false);
+          }
+        }),
+    };
+    this.debugger = session;
+    await vscode.commands.executeCommand('setContext', 'asm.debugging', true);
   }
 
   private async stop() {
-    if (this.debugger) {
+    if (this.debugger?.pid !== undefined) {
       const { pid, closed } = this.debugger;
       await stopTree(pid);
-      await closed;
+      // An OllyDbg that runs as administrator cannot be stopped from here, so do not wait forever.
+      await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5000))]);
     }
     if (this.program) {
       await stopProgram(this.program);
+    }
+  }
+
+  /** Runs one build at a time. A second key press while one is going does nothing. */
+  private async once(task: () => Promise<void>) {
+    if (this.busy) {
+      return;
+    }
+    this.busy = true;
+    try {
+      await task();
+    } finally {
+      this.busy = false;
     }
   }
 

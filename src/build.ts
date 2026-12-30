@@ -80,15 +80,23 @@ export async function build(
   ]);
   if (linked.code !== 0) {
     problems.push(...parseAlink(linked.stdout, source, await readFile(source, 'utf8')));
+    return { ok: false, problems, log };
   }
-  return { ok: linked.code === 0, problems, log };
+  if (!existsSync(files.exe)) {
+    // NASM reads "ă" as "a", so it can build aa.asm when it is asked for ăa.asm.
+    return { ok: false, problems: [badName(source)], log };
+  }
+  return { ok: true, problems, log };
+}
+
+function badName(source: string): Problem {
+  const message = `NASM cannot open "${basename(source)}". Rename it without diacritics or special letters.`;
+  return { file: source, line: 1, severity: 'error', message };
 }
 
 function explainName(problems: Problem[], source: string, output: string): Problem[] {
-  const name = basename(source);
-  if (/unable to open (in|out)put file/.test(output) && /[^\x20-\x7e]/.test(name)) {
-    const message = `NASM cannot open "${name}". Rename it without diacritics or special letters.`;
-    return [{ file: source, line: 1, severity: 'error', message }];
+  if (/unable to open (in|out)put file/.test(output) && /[^\x20-\x7e]/.test(basename(source))) {
+    return [badName(source)];
   }
   if (problems.length === 0) {
     const message = output.trim() || 'NASM failed and gave no reason.';

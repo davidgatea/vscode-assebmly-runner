@@ -67,6 +67,21 @@ describe('run', () => {
     assert.equal(other.child.exitCode, null);
   });
 
+  it('closes an OllyDbg that has the program open, because it would keep the file locked', async () => {
+    const exe = join(folder, 'program.exe');
+    const debuggerExe = join(folder, 'ollydbg.exe');
+    copyFileSync(ping, exe);
+    copyFileSync(process.execPath, debuggerExe);
+    const script = `require('child_process').spawn(process.argv[1], ['-n', '60', '127.0.0.1']).once('spawn', () => console.log('ready')); setInterval(() => {}, 1000)`;
+    const child = spawn(debuggerExe, ['-e', script, exe]);
+    started.push(child);
+    await once(child.stdout, 'data');
+    const exited = once(child, 'exit');
+    await stopProgram(exe);
+    await exited;
+    rmSync(exe);
+  });
+
   it('does nothing when the program is not running or does not exist', async () => {
     await stopProgram(join(folder, 'missing.exe'));
   });

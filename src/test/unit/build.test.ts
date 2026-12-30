@@ -158,6 +158,15 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
     assert.match(result.problems[0].message, /rename/i);
   });
 
+  it('does not pass off another file as this one when NASM drops the diacritics', async () => {
+    write('aa.asm', hello);
+    const result = await build(write('ăa.asm', hello), tools, { consoleWindow: true });
+    assert.equal(result.ok, existsSync(join(folder, 'ăa.exe')));
+    if (!result.ok) {
+      assert.match(result.problems[0].message, /rename/i);
+    }
+  });
+
   it('leaves no unexpected files behind', async () => {
     const source = write('lab.1.asm', hello);
     await build(source, tools, { consoleWindow: false });

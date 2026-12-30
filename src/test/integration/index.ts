@@ -6,7 +6,7 @@ import Mocha from 'mocha';
 export function run(): Promise<void> {
   const mocha = new Mocha({ ui: 'bdd', color: true, timeout: 60_000 });
   for (const file of readdirSync(__dirname)) {
-    if (file.endsWith('.test.js')) {
+    if (file.endsWith(process.env.ASM_TEST_PORTABLE ? '.portable.js' : '.test.js')) {
       mocha.addFile(join(__dirname, file));
     }
   }

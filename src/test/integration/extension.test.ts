@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
@@ -39,7 +40,7 @@ async function waitFor(what: string, check: () => boolean) {
   assert.fail(`Timed out waiting for: ${what}`);
 }
 
-/** An assembly program that writes `name` into the workspace folder and then waits forever. */
+/** A program that never ends. */
 const waiting = program('.again:\n  jmp .again');
 
 describe('Assembly Runner', () => {
@@ -91,9 +92,65 @@ describe('Assembly Runner', () => {
     const exe = join(folder, 'waiting.exe');
     await waitFor('the program to start', () => !canWrite(exe));
     await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(problemsOf('waiting.asm'), []);
     await waitFor('the program to start again', () => !canWrite(exe));
     await vscode.commands.executeCommand('asm.stop');
     assert.ok(canWrite(exe), 'the program is still running after Stop');
+  });
+
+  it('builds once when Run is pressed twice quickly', async () => {
+    await open('hasty.asm', waiting);
+    await Promise.all([
+      vscode.commands.executeCommand('asm.run'),
+      vscode.commands.executeCommand('asm.run'),
+    ]);
+    assert.deepEqual(problemsOf('hasty.asm'), []);
+  });
+
+  it('opens one OllyDbg when Debug is pressed twice quickly', async () => {
+    await open('double.asm', waiting);
+    void vscode.commands.executeCommand('asm.debug');
+    void vscode.commands.executeCommand('asm.debug');
+    const exe = join(folder, 'double.exe');
+    await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(countOllyDbg('double.exe'), 1);
+    await vscode.commands.executeCommand('asm.stop');
+    await waitFor('the .exe to be deleted', () => !existsSync(exe));
+  });
+
+  it('follows the settings that delete the build files', async () => {
+    const settings = vscode.workspace.getConfiguration('asm');
+    await open('files.asm', program('  nop'));
+    await vscode.commands.executeCommand('asm.run');
+    assert.equal(existsSync(join(folder, 'files.lst')), false);
+    assert.equal(existsSync(join(folder, 'files.obj')), false);
+    await settings.update('deleteLstFileAfterRun', false, vscode.ConfigurationTarget.Global);
+    try {
+      await vscode.commands.executeCommand('asm.run');
+      assert.equal(existsSync(join(folder, 'files.lst')), true);
+      assert.equal(existsSync(join(folder, 'files.obj')), false);
+    } finally {
+      await settings.update('deleteLstFileAfterRun', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  it('asks for the tools folder when it is wrong, and builds nothing on Escape', async () => {
+    const settings = vscode.workspace.getConfiguration('asm');
+    const tools = settings.get('executablePath');
+    await settings.update('executablePath', 'C:\\nowhere', vscode.ConfigurationTarget.Global);
+    try {
+      await open('notools.asm', program('  nop'));
+      let done = false;
+      const running = vscode.commands.executeCommand('asm.run').then(() => (done = true));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(done, false, 'it did not ask');
+      await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+      await running;
+      assert.equal(existsSync(join(folder, 'notools.exe')), false);
+    } finally {
+      await settings.update('executablePath', tools, vscode.ConfigurationTarget.Global);
+    }
   });
 
   it('uses one terminal for every run', async () => {
@@ -109,7 +166,9 @@ describe('Assembly Runner', () => {
     void vscode.commands.executeCommand('asm.debug');
     const exe = join(folder, 'debug.exe');
     await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
+    const start = Date.now();
     await vscode.commands.executeCommand('asm.stop');
+    assert.ok(Date.now() - start < 5000, 'Stop had to wait for OllyDbg');
     for (const extension of ['exe', 'obj', 'lst']) {
       const file = join(folder, `debug.${extension}`);
       await waitFor(`${file} to be deleted`, () => !existsSync(file));
@@ -127,6 +186,19 @@ describe('Assembly Runner', () => {
     assert.equal(readSettings()['editor.tabSize'], 3);
   });
 });
+
+/** How many OllyDbg windows have this program open. */
+function countOllyDbg(program: string): number {
+  const script = `@(Get-CimInstance Win32_Process -Filter "Name='ollydbg.exe'" | Where-Object CommandLine -like '*${program}*').Count`;
+  return Number(
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' }),
+  );
+}
+
+function problemsOf(name: string): string[] {
+  const uri = vscode.Uri.file(join(folder, name));
+  return vscode.languages.getDiagnostics(uri).map((problem) => problem.message);
+}
 
 /** Windows does not allow writing to the .exe file of a running program. */
 function canWrite(file: string): boolean {

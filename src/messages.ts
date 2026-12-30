@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 
 /** One error or warning, shown in the Problems panel. */
 export interface Problem {
@@ -17,7 +17,7 @@ export function parseNasm(output: string, source: string): Problem[] {
     if (match) {
       const [, file, line, severity, message] = match;
       problems.push({
-        file: line ? resolve(dirname(source), file) : source,
+        file: line ? findFile(file, source) : source,
         line: Number(line ?? 1),
         severity: severity === 'warning' ? 'warning' : 'error',
         message,
@@ -25,6 +25,17 @@ export function parseNasm(output: string, source: string): Problem[] {
     }
   }
   return problems;
+}
+
+/**
+ * Turns a name from NASM into a full path. NASM prints names in the Windows code page, so accents can
+ * arrive as "\ufffd". Those stand for any letter when comparing with the name of the source.
+ */
+function findFile(name: string, source: string): string {
+  const file = resolve(dirname(source), name);
+  const parts = basename(file).split(/\ufffd+/);
+  const pattern = parts.map((part) => part.replace(/[^\w]/g, '\\$&')).join('.+');
+  return parts.length > 1 && new RegExp(`^${pattern}$`).test(basename(source)) ? source : file;
 }
 
 /** What ALINK prints even when all is well. */
@@ -59,7 +70,7 @@ function explain(reason: string, name: string | undefined): string {
     return `${reason}: say which library has it, for example "import ${name} msvcrt.dll".`;
   }
   if (reason.startsWith('Error writing to file')) {
-    return `${reason}: the program may be still running, or the file is read-only.`;
+    return `${reason}: the program may still be running or open in OllyDbg, or the file is read-only.`;
   }
   return reason;
 }
