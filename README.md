@@ -40,6 +40,7 @@ Errors and warnings are underlined in the code and listed in the **Problems** pa
 - **`Unresolved external start`**: the program needs `global start` and a `start:` label where it begins.
 - **`Unresolved external printf`** (or another function): add `import printf msvcrt.dll`.
 - **NASM cannot open the file**: rename it without diacritics such as `ș` or `ț`. Folders can have them.
+- **`F5` and `F6` do nothing in the terminal**: if you have your own `terminal.integrated.commandsToSkipShell` setting, add `asm.debug` and `asm.run` to it.
 - **MASM, TASM and 16-bit DOS programs** do not work. The code must be written for NASM, with `bits 32`.
 
 ## Development

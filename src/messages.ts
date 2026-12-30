@@ -62,15 +62,16 @@ export function parseAlink(output: string, source: string, code: string): Proble
   });
 }
 
+/** Says what to do first, because VS Code cuts a long message off in its popup. */
 function explain(reason: string, name: string | undefined): string {
   if (name === 'start') {
-    return `${reason}: the program needs "global start" and a "start:" label where it begins.`;
+    return `Add "global start" and a "start:" label. (ALINK: ${reason})`;
   }
   if (name) {
-    return `${reason}: say which library has it, for example "import ${name} msvcrt.dll".`;
+    return `Add an import, such as "import ${name} msvcrt.dll". (ALINK: ${reason})`;
   }
   if (reason.startsWith('Error writing to file')) {
-    return `${reason}: the program may still be running or open in OllyDbg, or the file is read-only.`;
+    return `Close the program: its .exe is in use, or read-only. (ALINK: ${reason})`;
   }
   return reason;
 }

@@ -82,8 +82,9 @@ describe('parseAlink', () => {
   it('explains a missing start label', () => {
     const [problem] = parseAlink(alink('Unresolved external start'), 'C:\\a\\b.asm', source);
     assert.equal(problem.line, 1);
-    assert.match(problem.message, /global start/);
-    assert.match(problem.message, /start:/);
+    // The advice comes first: VS Code cuts a long message off in its popup.
+    assert.match(problem.message, /^Add "global start" and a "start:" label\./);
+    assert.match(problem.message, /Unresolved external start/);
   });
 
   it('explains every external that is not imported, on the line that names it', () => {
@@ -102,7 +103,7 @@ describe('parseAlink', () => {
     const problems = parseAlink(output, 'C:\\a\\b.asm', source);
     assert.equal(problems.length, 1);
     assert.match(problems[0].message, /Error writing to file C:\\a\\b\.exe/);
-    assert.match(problems[0].message, /still be running/);
+    assert.match(problems[0].message, /in use/);
   });
 
   it('passes on a message it does not know', () => {

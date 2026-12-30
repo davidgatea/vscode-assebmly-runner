@@ -90,7 +90,7 @@ export async function build(
 }
 
 function badName(source: string): Problem {
-  const message = `NASM cannot open "${basename(source)}". Rename it without diacritics or special letters.`;
+  const message = `Rename the file without diacritics: NASM cannot open "${basename(source)}".`;
   return { file: source, line: 1, severity: 'error', message };
 }
 
