@@ -9,9 +9,10 @@
 - Files with more than one dot in the name, such as `lab.1.asm`, now build.
 - `%include` now finds files next to the source file.
 - Run now works when the default terminal is Command Prompt or Git Bash.
+- `F5` and `F6` also work while the cursor is in the terminal of the last run.
 - Run, Debug and Stop no longer close every OllyDbg and every program with the same name. They close only your program and the OllyDbg that has it open.
-- The extension no longer writes to your settings when you switch tabs, and removes the two settings it left there.
-- Run now deletes the `.lst` and `.obj` files, as Debug already did. To keep them, turn off `asm.deleteLstFileAfterRun` and `asm.deleteObjFileAfterRun`.
+- The extension no longer writes to your settings when you switch tabs. You can delete `asm.showRunIconInEditorTitleMenu` and `asm.showStopIconInEditorTitleMenu` from them.
+- Run now deletes the `.lst` and `.obj` files, as Debug already did. A failed build deletes them too. To keep them, turn off `asm.deleteLstFileAfterRun` and `asm.deleteObjFileAfterRun`.
 - The tools folder is checked every time, and you are asked again if it was moved.
 - The output of NASM and ALINK is in the Output panel.
 - Removed the setting `asm.showRunCommandInExplorerContextMenu`, which did nothing.

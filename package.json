@@ -69,6 +69,16 @@
       {
         "command": "asm.stop",
         "key": "ctrl+alt+m"
+      },
+      {
+        "key": "f5",
+        "command": "asm.debug",
+        "when": "terminalFocus && asm.ownTerminal && config.asm.showRunCommandInEditorContextMenu"
+      },
+      {
+        "key": "f6",
+        "command": "asm.run",
+        "when": "terminalFocus && asm.ownTerminal && config.asm.showRunCommandInEditorContextMenu"
       }
     ],
     "menus": {
@@ -150,6 +160,12 @@
           "scope": "resource"
         }
       }
+    },
+    "configurationDefaults": {
+      "terminal.integrated.commandsToSkipShell": [
+        "asm.debug",
+        "asm.run"
+      ]
     }
   },
   "scripts": {

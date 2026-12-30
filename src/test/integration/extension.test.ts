@@ -25,10 +25,12 @@ async function open(name: string, text: string) {
   return vscode.window.showTextDocument(document);
 }
 
-function readSettings() {
-  const file = process.env.ASM_TEST_SETTINGS ?? '';
-  return JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+function readSettings(): unknown {
+  return JSON.parse(readFileSync(process.env.ASM_TEST_SETTINGS ?? '', 'utf8'));
 }
+
+/** Read before the extension starts. */
+const settingsAtStart = readSettings();
 
 async function waitFor(what: string, check: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -175,15 +177,21 @@ describe('Assembly Runner', () => {
     }
   });
 
-  it('does not write to the user settings, and removes what older versions left there', async () => {
+  it('leaves no .lst or .obj behind when the build fails', async () => {
+    await open('unlinked.asm', 'bits 32\nsegment code\n  nop\n');
+    await vscode.commands.executeCommand('asm.run');
+    assert.notDeepEqual(problemsOf('unlinked.asm'), []);
+    assert.equal(existsSync(join(folder, 'unlinked.lst')), false);
+    assert.equal(existsSync(join(folder, 'unlinked.obj')), false);
+  });
+
+  it('does not write to the user settings', async () => {
     await open('one.asm', program('  nop'));
     await vscode.commands.executeCommand('asm.run');
     await open('two.txt', 'text');
-    await waitFor('the old settings to go', () => {
-      const settings = readSettings();
-      return !Object.keys(settings).some((name) => name.endsWith('IconInEditorTitleMenu'));
-    });
-    assert.equal(readSettings()['editor.tabSize'], 3);
+    await vscode.commands.executeCommand('asm.stop');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.deepEqual(readSettings(), settingsAtStart);
   });
 });
 

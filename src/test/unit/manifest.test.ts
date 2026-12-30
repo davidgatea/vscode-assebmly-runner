@@ -15,12 +15,13 @@ interface Manifest {
     keybindings: Contribution[];
     menus: Record<string, Contribution[]>;
     configuration: { properties: Record<string, unknown> };
+    configurationDefaults?: Record<string, unknown>;
   };
 }
 
 const root = join(__dirname, '../../..');
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Manifest;
-const { commands, keybindings, menus, configuration } = manifest.contributes;
+const { commands, keybindings, menus, configuration, configurationDefaults } = manifest.contributes;
 const menuItems = Object.values(menus).flat();
 
 /** The file extensions a `when` clause accepts, or undefined if it accepts every file. */
@@ -32,7 +33,8 @@ function extensionPattern(when = ''): RegExp | undefined {
 describe('package.json', () => {
   for (const key of ['f5', 'f6', 'f7']) {
     it(`takes over ${key} only in assembly files`, () => {
-      const binding = keybindings.find((item) => item.key === key);
+      const [binding, ...others] = keybindings.filter((item) => item.key === key);
+      assert.ok(others.every((item) => item.when?.startsWith('terminalFocus && asm.ownTerminal')));
       const pattern = extensionPattern(binding?.when);
       assert.ok(pattern, `${key} is bound in every file type`);
       for (const extension of ['.asm', '.ASM', '.nasm']) {
@@ -43,6 +45,22 @@ describe('package.json', () => {
       }
     });
   }
+
+  it('lets F5 and F6 work again while its own terminal has the focus', () => {
+    const inTerminal = keybindings.filter((item) => item.when?.includes('asm.ownTerminal'));
+    assert.deepEqual(
+      inTerminal.map((item) => [item.key, item.command]),
+      [
+        ['f5', 'asm.debug'],
+        ['f6', 'asm.run'],
+      ],
+    );
+    // Without this, the terminal sends the keys to PowerShell.
+    assert.deepEqual(configurationDefaults?.['terminal.integrated.commandsToSkipShell'], [
+      'asm.debug',
+      'asm.run',
+    ]);
+  });
 
   it('shows the run and debug menu items only in assembly files', () => {
     const items = menuItems.filter((item) => ['asm.run', 'asm.debug'].includes(item.command));

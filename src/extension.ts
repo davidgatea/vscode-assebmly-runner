@@ -23,7 +23,6 @@ export function activate(context: vscode.ExtensionContext) {
   for (const [name, command] of Object.entries(commands)) {
     context.subscriptions.push(vscode.commands.registerCommand(name, command));
   }
-  void removeOldSettings();
 }
 
 function warn() {
@@ -47,8 +46,23 @@ class AssemblyRunner {
   private debugger?: { pid?: number; closed: Promise<void> };
   private busy = false;
 
-  constructor(context: vscode.ExtensionContext) {
-    context.subscriptions.push(this.problems, this.output);
+  constructor(private readonly context: vscode.ExtensionContext) {
+    // Remembered, so that Stop still works after VS Code reloads.
+    this.program = context.workspaceState.get('program');
+    context.subscriptions.push(
+      this.problems,
+      this.output,
+      vscode.window.onDidChangeActiveTerminal(() => this.updateOwnTerminal()),
+      vscode.window.onDidChangeActiveTextEditor(() => this.updateOwnTerminal()),
+    );
+  }
+
+  /** Lets F5 and F6 work while the cursor is in the terminal of the last run. */
+  private updateOwnTerminal() {
+    const name = vscode.window.activeTextEditor?.document.fileName ?? '';
+    const own = this.terminal !== undefined && vscode.window.activeTerminal === this.terminal;
+    const value = own && /\.(asm|nasm)$/i.test(name);
+    void vscode.commands.executeCommand('setContext', 'asm.ownTerminal', value);
   }
 
   private async run() {
@@ -60,6 +74,8 @@ class AssemblyRunner {
     await this.deleteFiles(source, ['lst', 'obj']);
 
     if (this.terminal && !this.terminal.exitStatus) {
+      // Escape clears what is typed on the line, so that it does not run.
+      this.terminal.sendText('\u001b', false);
       this.terminal.sendText('cls');
     } else {
       // Always PowerShell: the command below does not work in cmd or Git Bash.
@@ -71,6 +87,7 @@ class AssemblyRunner {
       });
     }
     this.terminal.show();
+    this.updateOwnTerminal();
     // PowerShell also ends a string at a curly quote. Doubling a quote keeps it as text.
     this.terminal.sendText(`& '${exe.replace(/['‘’‚‛]/g, '$&$&')}'`);
   }
@@ -149,6 +166,7 @@ class AssemblyRunner {
     await this.stop();
     const { exe } = outputFiles(document.fileName);
     this.program = exe;
+    await this.context.workspaceState.update('program', exe);
     // It can still be running from before VS Code was restarted.
     await stopProgram(exe);
 
@@ -157,7 +175,11 @@ class AssemblyRunner {
       const consoleWindow = hasConsole(settings);
       const result = await build(document.fileName, root, { consoleWindow });
       this.report(result);
-      return result.ok ? { source: document.uri, exe, root } : undefined;
+      if (!result.ok) {
+        await this.deleteFiles(document.uri, ['lst', 'obj']);
+        return undefined;
+      }
+      return { source: document.uri, exe, root };
     } catch (error) {
       void vscode.window.showErrorMessage(`The build could not start: ${String(error)}`);
       return undefined;
@@ -178,14 +200,8 @@ class AssemblyRunner {
     const errors = problems.filter((problem) => problem.severity === 'error');
     const [{ file, line, message }] = errors;
     const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : '';
-    const showOutput = 'Show Output';
-    void vscode.window
-      .showErrorMessage(`${basename(file)}:${line}: ${message}${more}`, showOutput)
-      .then((choice) => {
-        if (choice === showOutput) {
-          this.output.show();
-        }
-      });
+    // No buttons: VS Code keeps an error with buttons on the screen until it is closed.
+    void vscode.window.showErrorMessage(`${basename(file)}:${line}: ${message}${more}`);
   }
 
   /** Finds the folder with the assembly tools, and asks for it if it is not set or not right. */
@@ -268,14 +284,9 @@ async function insertTemplate() {
   }
   const everything = document.validateRange(new vscode.Range(0, 0, document.lineCount, 0));
   await editor.edit((edit) => edit.replace(everything, template));
-}
-
-/** Versions before 0.2.0 kept the state of their buttons in the user settings. */
-async function removeOldSettings() {
-  const settings = vscode.workspace.getConfiguration();
-  for (const name of ['asm.showRunIconInEditorTitleMenu', 'asm.showStopIconInEditorTitleMenu']) {
-    if (settings.inspect(name)?.globalValue !== undefined) {
-      await settings.update(name, undefined, vscode.ConfigurationTarget.Global);
-    }
+  if (document.isUntitled) {
+    void vscode.window.showInformationMessage(
+      'To run it, save the file with a name like main.asm.',
+    );
   }
 }
