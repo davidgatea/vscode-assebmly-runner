@@ -12,15 +12,21 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, cleanToolsPath, findTools, missingTools, outputFiles } from '../../build';
+import { explainCrash, isCrash } from '../../crashes';
 import { insertions } from '../../fixes';
-import { run } from '../../processes';
+import { powershell, readCrash, run } from '../../processes';
 
 describe('outputFiles', () => {
   it('replaces only the last extension, whatever its length', () => {
     const names = (source: string) =>
       Object.values(outputFiles(source)).map((file: string) => file.slice('C:\\a b\\'.length));
-    assert.deepEqual(names('C:\\a b\\lab.1.asm'), ['lab.1.lst', 'lab.1.obj', 'lab.1.exe']);
-    assert.deepEqual(names('C:\\a b\\X.NASM'), ['X.lst', 'X.obj', 'X.exe']);
+    assert.deepEqual(names('C:\\a b\\lab.1.asm'), [
+      'lab.1.lst',
+      'lab.1.obj',
+      'lab.1.exe',
+      'lab.1.map',
+    ]);
+    assert.deepEqual(names('C:\\a b\\X.NASM'), ['X.lst', 'X.obj', 'X.exe', 'X.map']);
   });
 });
 
@@ -398,9 +404,17 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
         if (ok) {
           return added;
         }
-        const [fix] = problems[0].fixes ?? [];
-        assert.ok(fix && 'add' in fix, `no fix for: ${problems[0].message}`);
+        const [{ fixes, line, message }] = problems;
+        const fix = fixes?.[0];
+        assert.ok(fix && !('removeMark' in fix), `no fix for: ${message}`);
         const code = readFileSync(fix.file, 'utf8');
+        if ('put' in fix) {
+          const lines = code.split('\n');
+          lines[line - 1] = lines[line - 1].replace(fix.find, fix.put);
+          writeFileSync(fix.file, lines.join('\n'));
+          added.push(fix.put);
+          continue;
+        }
         const places = insertions(code, fix.add) ?? [];
         writeFileSync(
           fix.file,
@@ -522,12 +536,167 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
       assert.equal(problems[0].fixes, undefined);
     });
 
+    it('write the size that a variable has', async () => {
+      write('data.asm', 'bits 32\nglobal wide\nsegment data use32 class=data\nwide dw 20\n');
+      const body = `  mov [n], 20
+  add [n + 0], 1
+  movsx eax, [n]
+  add ax, [wide]
+  mov [d], eax
+  inc [d]
+  push [d]
+  push dword text
+  call [printf]
+  add esp, 8`;
+      const text = program(body, 'extern wide')
+        .replace('segment code', '  n db 0\n  d: dd 0\nsegment code')
+        .replace('start:\n', 'start:\n  mov eax, 0\n');
+      const source = write('main.asm', text);
+      assert.deepEqual(await fixAll(source), [
+        'byte [n]',
+        'byte [n + 0]',
+        'byte [n]',
+        'dword [d]',
+        'dword [d]',
+      ]);
+      const { stdout } = await run(outputFiles(source).exe, [], folder);
+      assert.equal(stdout, 'Hello 42\r\n');
+    });
+
+    it('offer only sizes that NASM accepts', async () => {
+      const instructions = `mov [eax], 5;inc [eax];shl [eax], 1;test [eax], 1;mul [eax];not [eax]
+push [eax];pop [eax];movzx ebx, [eax];movsx ebx, [eax];fld [eax];fst [eax];fstp [eax];fadd [eax]
+fdivr [eax];fcom [eax];fild [eax];fist [eax];fistp [eax];fisttp [eax];fiadd [eax];ficomp [eax]`;
+      const source = write('main.asm', program(instructions.replaceAll(';', '\n')));
+      const { problems } = await build(source, tools, options);
+      assert.equal(problems.length, 22);
+      for (const { line, message, fixes = [] } of problems) {
+        assert.ok(fixes.length > 1, message);
+        for (const fix of fixes) {
+          assert.ok('put' in fix);
+          const text = readFileSync(source, 'utf8').split('\n')[line - 1];
+          const fixed = write('fixed.asm', program(text.replace(fix.find, fix.put)));
+          const result = await build(fixed, tools, options);
+          assert.deepEqual(result.problems, [], `${text} with ${fix.put}`);
+        }
+      }
+    });
+
+    it('add the brackets to a call of a C function', async () => {
+      const source = write('main.asm', hello.replace('call [printf]', 'call printf'));
+      const { ok, problems } = await build(source, tools, options);
+      assert.equal(ok, true);
+      assert.equal(problems.length, 1);
+      assert.equal(problems[0].severity, 'warning');
+      assert.deepEqual(problems[0].fixes, [
+        { file: source, find: 'call printf', put: 'call [printf]' },
+      ]);
+    });
+
     it('do not touch a name that nobody has', async () => {
       const source = write('main.asm', hello.replace('push dword 42', 'push dword [nope]'));
       const { problems } = await build(source, tools, options);
       assert.equal(problems[0].message, "symbol `nope' undefined");
       assert.equal(problems[0].fixes, undefined);
     });
+  });
+
+  describe('crashes', () => {
+    /** Builds and runs a program that crashes, and explains why. */
+    const crash = async (test: Mocha.Context, source: string) => {
+      const { ok, problems, program: built } = await build(source, tools, { consoleWindow: true });
+      assert.ok(ok && built, JSON.stringify(problems));
+      const { exe } = outputFiles(source);
+      const since = new Date();
+      // Windows does not log the crash of a program that Node starts. From PowerShell, it does.
+      const command = `& '${exe}'; exit $LASTEXITCODE`;
+      const { code } = await run(powershell, ['-NoProfile', '-Command', command], folder);
+      assert.equal(isCrash(code), true, `it ended with ${code}`);
+      const place = await readCrash(exe, since);
+      if (!place && process.env.CI) {
+        test.skip();
+      }
+      assert.ok(place, 'the crash is not in the event log');
+      return explainCrash({ code, ...place }, built);
+    };
+
+    it('are explained on the right line, in every file of a program', async function () {
+      write('zero.inc', 'zero:\n  mov ecx, 0\n  div ecx\n  ret\n');
+      write(
+        'part.asm',
+        `bits 32
+%macro twice 1
+  add eax, %1
+  add eax, %1
+%endmacro
+global part
+segment data use32 class=data
+  x times 5 db 1
+segment code use32 class=code
+%include "zero.inc"
+part:
+  twice 4 ; two instructions
+  call zero
+  ret
+`,
+      );
+      const body = '  mov eax, 7\n  call part';
+      const source = write('main.asm', program(body, 'extern part'));
+      const { message, file, line } = await crash(this, source);
+      assert.match(message, /^Division by zero: "ecx" is 0 here\./);
+      assert.equal(file, join(folder, 'zero.inc'));
+      assert.equal(line, 3);
+    });
+
+    it('are explained when the program has no end', async function () {
+      const text = 'bits 32\nglobal start\nsegment code use32 class=code\nstart:\n  mov eax, 1\n';
+      const { message, line } = await crash(this, write('main.asm', text));
+      assert.match(message, /past its last line/);
+      assert.equal(line, 5);
+    });
+
+    it('are explained when a C function gets a wrong value', async function () {
+      const text = program('  push dword 5\n  push dword text\n  call [printf]');
+      const source = write('main.asm', text.replace('%d', '%s'));
+      assert.match((await crash(this, source)).message, /function in msvcrt\.dll/);
+    });
+
+    it('are explained when a call has no brackets', async function () {
+      const text = program('  push dword text\n  call printf\n  add esp, 4');
+      const { message, line } = await crash(this, write('main.asm', text));
+      assert.match(message, /^Write "call \[printf\]"/);
+      assert.equal(text.split('\n')[(line ?? 0) - 1], '  call printf');
+    });
+  });
+
+  it('uses no lines when they do not match the program', async () => {
+    // The listing has the lines that NASM leaves out too, so the place of "start" is not clear.
+    const text = program('  mov eax, 1\n%if 0\nstart:\n%endif\n  nop\n  nop');
+    const { ok, program: built } = await build(write('main.asm', text), tools, {
+      consoleWindow: true,
+    });
+    assert.ok(ok && built);
+    assert.deepEqual(built.lines, []);
+  });
+
+  it('knows the lines of a program that uses a file from the tools folder', async () => {
+    const source = write('main.asm', '%include "template.mac"\nPROG\n  PRINT "hi"\nENDPROG\n');
+    const { ok, program: built } = await build(source, tools, { consoleWindow: true });
+    assert.ok(ok && built);
+    const rows = built.lines.filter(({ text: row }) => row === 'call [printf]');
+    assert.deepEqual(
+      rows.map(({ file, line }) => [file, line]),
+      [[source, 3]],
+    );
+  });
+
+  it('does not touch a .map file that is there already', async () => {
+    const source = write('main.asm', hello);
+    write('main.map', 'mine');
+    const { ok, program: built } = await build(source, tools, { consoleWindow: true });
+    assert.equal(ok, true);
+    assert.deepEqual(built?.lines, []);
+    assert.equal(readFileSync(join(folder, 'main.map'), 'utf8'), 'mine');
   });
 
   it('leaves no unexpected files behind', async () => {

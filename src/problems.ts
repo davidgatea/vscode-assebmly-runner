@@ -1,8 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
-import { fixTitle, hasMark, insertions, isDone, type Fix } from './fixes';
+import { fixTitle, hasMark, insertions, isDone, lineOf, replacement, type Fix } from './fixes';
 import type { Problem } from './messages';
 import { sameName } from './modules';
+import { whenFree } from './processes';
 
 const removeMark = 'asm.removeMark';
 
@@ -32,6 +33,25 @@ export class ProblemList implements vscode.CodeActionProvider {
     }
   }
 
+  /**
+   * Shows one more and scrolls to it. It does nothing if its line is not `text` any more, because the
+   * user has changed the file.
+   */
+  add(problem: Problem, text: string | undefined) {
+    const { file, line } = problem;
+    const isHere = ({ fileName }: vscode.TextDocument) => sameName(fileName, file);
+    const document = vscode.workspace.textDocuments.find(isHere);
+    if (document && text !== undefined && lineOf(document.getText(), line) !== text) {
+      return;
+    }
+    this.show([...this.problems, problem]);
+    const editor = vscode.window.visibleTextEditors.find((other) => isHere(other.document));
+    editor?.revealRange(
+      new vscode.Range(line - 1, 0, line - 1, 0),
+      vscode.TextEditorRevealType.InCenterIfOutsideViewport,
+    );
+  }
+
   async provideCodeActions(document: vscode.TextDocument, range: vscode.Range) {
     const actions = this.problems
       .filter(({ file }) => sameName(file, document.fileName))
@@ -39,18 +59,21 @@ export class ProblemList implements vscode.CodeActionProvider {
       .flatMap((problem) =>
         (problem.fixes ?? []).map((fix) => createAction(problem, fix, document.fileName)),
       );
-    return Promise.all(actions);
+    const all = (await Promise.all(actions)).filter((action) => action !== undefined);
+    // A crash can have the same fix as a warning on its line.
+    return all.filter(({ title }, i) => all.findIndex((other) => other.title === title) === i);
   }
 
   /** Keeps the errors on their lines while the user types, and drops the ones that are solved. */
   private follow({ document, contentChanges }: vscode.TextDocumentChangeEvent) {
     const isHere = ({ file }: { file: string }) => sameName(file, document.fileName);
+    const code = document.getText();
     const problems = this.problems
-      .filter(({ fixes }) => !fixes?.some((fix) => isHere(fix) && isDone(fix, document.getText())))
       .map((problem) => {
         const moved = isHere(problem) ? linesAdded(contentChanges, problem.line - 1) : 0;
         return moved === 0 ? problem : { ...problem, line: problem.line + moved };
-      });
+      })
+      .filter(({ fixes, line }) => !fixes?.some((fix) => isHere(fix) && isDone(fix, code, line)));
     if (problems.length < this.problems.length || problems.some((p, i) => p !== this.problems[i])) {
       this.show(problems);
     }
@@ -63,7 +86,7 @@ export class ProblemList implements vscode.CodeActionProvider {
     }
     const bytes = await readFile(file);
     if (hasMark(bytes)) {
-      await writeFile(file, bytes.subarray(3));
+      await whenFree(() => writeFile(file, bytes.subarray(3)));
     }
     const isSolved = (fix: Fix) => 'removeMark' in fix && sameName(fix.file, file);
     this.show(this.problems.filter(({ fixes }) => !fixes?.some(isSolved)));
@@ -79,8 +102,17 @@ async function createAction(problem: Problem, fix: Fix, shownIn: string) {
   action.isPreferred = problem.fixes?.length === 1;
   if ('removeMark' in fix) {
     action.command = { command: removeMark, title, arguments: [fix.file] };
+    return action;
+  }
+  action.edit = new vscode.WorkspaceEdit();
+  if ('put' in fix) {
+    const place = replacement(fix, code, problem.line);
+    if (!place) {
+      return undefined;
+    }
+    const line = problem.line - 1;
+    action.edit.replace(target.uri, new vscode.Range(line, place.from, line, place.to), fix.put);
   } else {
-    action.edit = new vscode.WorkspaceEdit();
     for (const { offset, text } of insertions(code, fix.add) ?? []) {
       action.edit.insert(target.uri, target.positionAt(offset), text);
     }

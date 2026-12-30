@@ -3,7 +3,7 @@
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
   "description": "Syntax highlighting, running and debugging for 32-bit NASM assembly, with OllyDbg",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"
@@ -14,7 +14,6 @@
   },
   "categories": [
     "Debuggers",
-    "Education",
     "Programming Languages",
     "Other"
   ],

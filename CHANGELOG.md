@@ -1,5 +1,13 @@
 # Change Log
 
+### 0.5.0
+
+- When a program crashes, the terminal says why, for example "Division by zero", and the line is underlined in the code.
+- Help on hover for instructions, registers, C functions, numbers, and your own variables and labels.
+- `Ctrl+click` or `F12` on a name jumps to the line that defines it, also in another file.
+- New one-click fixes: a missing size, such as `mov dword [total], 5`, and missing brackets, such as `call [printf]`.
+- Removing the hidden mark (BOM) of a file no longer fails when another program is reading the file.
+
 ### 0.4.0 (2026-12-31)
 
 - Colors for NASM code. A misspelled instruction stays plain, so you see it at once.

@@ -12,13 +12,19 @@ import {
   outputFiles,
   type BuildResult,
 } from './build';
+import { explainCrash, isCrash, type Program } from './crashes';
+import { lineOf } from './fixes';
+import { LanguageHelp } from './language';
+import { sameName } from './modules';
 import { ProblemList } from './problems';
-import { openOllyDbg, stopProgram, stopTree } from './processes';
+import { openOllyDbg, powershell, readCrash, stopProgram, stopTree } from './processes';
+import { answerCrashes, shellScript } from './shell';
 import { template } from './template';
 
 const toolsUrl = 'https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip';
 
 export function activate(context: vscode.ExtensionContext) {
+  new LanguageHelp(context);
   const commands =
     process.platform === 'win32'
       ? new AssemblyRunner(context).commands
@@ -43,6 +49,9 @@ class AssemblyRunner {
   private readonly problems: ProblemList;
   private readonly output = vscode.window.createOutputChannel('Assembly Runner');
   private terminal?: vscode.Terminal;
+  private readonly crashes = answerCrashes((code) => this.explain(code));
+  /** The program that runs in the terminal, to explain it if it crashes. */
+  private running?: Program & { exe: string; since: Date };
   /** Every .exe file that was started. One can still be starting when Stop looks for it. */
   private readonly programs: Set<string>;
   /** The open OllyDbg. `closed` is done when it is gone and its files are deleted. */
@@ -55,6 +64,7 @@ class AssemblyRunner {
     this.problems = new ProblemList(context);
     context.subscriptions.push(
       this.output,
+      { dispose: () => this.crashes.close() },
       vscode.window.onDidChangeActiveTerminal(() => this.updateOwnTerminal()),
       vscode.window.onDidChangeActiveTextEditor(() => this.updateOwnTerminal()),
     );
@@ -73,7 +83,7 @@ class AssemblyRunner {
     if (!built) {
       return;
     }
-    const { sources, exe } = built;
+    const { sources, exe, program } = built;
     await this.deleteFiles(sources, ['lst', 'obj']);
 
     if (this.terminal && !this.terminal.exitStatus) {
@@ -84,17 +94,48 @@ class AssemblyRunner {
       // Always PowerShell: the command below does not work in cmd or Git Bash.
       this.terminal = vscode.window.createTerminal({
         name: 'Assembly',
-        shellPath: 'powershell.exe',
-        shellArgs: ['-NoLogo', '-NoProfile'],
+        shellPath: powershell,
+        shellArgs: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', shellScript(this.crashes.pipe)],
         isTransient: true,
       });
     }
     this.terminal.show();
     this.updateOwnTerminal();
+    this.running = { ...program, exe, since: new Date() };
     // In its own folder, as in OllyDbg, so that the program finds its files there.
     this.terminal.sendText(
       `Set-Location -LiteralPath ${quote(dirname(exe))}; & ${quote(`.\\${basename(exe)}`)}`,
     );
+  }
+
+  /** Says in the terminal why the program crashed, and underlines the line that did it. */
+  private async explain(code: number): Promise<string> {
+    const { running } = this;
+    if (!running) {
+      return '';
+    }
+    const place = await readCrash(running.exe, running.since, isCrash(code) ? 10 : 2);
+    if (!place && !isCrash(code)) {
+      return '';
+    }
+    const { message, file, line, fixes } = explainCrash({ code, ...place }, running);
+    if (!file || !line) {
+      return `The program crashed.\r\n${message}`;
+    }
+    if (this.running === running) {
+      const source = running.parts.find((part) => sameName(part.file, file));
+      this.problems.add(
+        {
+          file,
+          line,
+          severity: 'error',
+          message: `The program crashed here. ${message}`,
+          fixes,
+        },
+        source && lineOf(source.code, line),
+      );
+    }
+    return `The program crashed at ${basename(file)}:${line}\r\n${message}`;
   }
 
   private async debug() {
@@ -152,7 +193,7 @@ class AssemblyRunner {
   private async build(
     needed: string[],
     hasConsole: (settings: vscode.WorkspaceConfiguration) => boolean,
-  ): Promise<{ sources: string[]; exe: string; root: string } | undefined> {
+  ): Promise<{ sources: string[]; exe: string; root: string; program: Program } | undefined> {
     const document = vscode.window.activeTextEditor?.document;
     if (document?.uri.scheme !== 'file') {
       void vscode.window.showInformationMessage(
@@ -178,11 +219,12 @@ class AssemblyRunner {
       const saveOthers = () => saveFolder(dirname(document.fileName));
       const result = await build(document.fileName, root, { consoleWindow, saveOthers });
       this.report(result);
-      if (!result.ok) {
-        await this.deleteFiles(result.sources, ['lst', 'obj']);
+      const { program, sources } = result;
+      if (!program) {
+        await this.deleteFiles(sources, ['lst', 'obj']);
         return undefined;
       }
-      return { sources: result.sources, exe, root };
+      return { sources, exe, root, program };
     } catch (error) {
       void vscode.window.showErrorMessage(`The build could not start: ${String(error)}`);
       return undefined;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 
 const folder = vscode.workspace.workspaceFolders?.[0].uri.fsPath ?? '';
@@ -137,6 +137,88 @@ describe('Assembly Runner', () => {
     assert.deepEqual(errorLines(document), ['extern exit']);
     await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), 'import exit msvcrt.dll\n'));
     assert.deepEqual(errorLines(document), []);
+  });
+
+  it('writes the size and the brackets with one click', async () => {
+    const text = program('  mov [n], 5\n  push eax\n  call printf')
+      .replace('extern exit', 'extern exit, printf\nimport printf msvcrt.dll')
+      .replace('segment code', '  n dw 0\nsegment code');
+    const { document } = await open('sizes.asm', text);
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(errorLines(document), ['  mov [n], 5']);
+    await fix(document, 'Write "word [n]"');
+    assert.deepEqual(errorLines(document), []);
+    assert.match(document.getText(), /\n {2}mov word \[n\], 5\n/);
+    await vscode.commands.executeCommand('asm.run');
+    assert.deepEqual(errorLines(document), ['  call printf']);
+    await fix(document, 'Write "call [printf]"');
+    assert.match(document.getText(), /\n {2}call \[printf\]\n/);
+    assert.deepEqual(errorLines(document), []);
+    await document.save();
+  });
+
+  // The runners of GitHub can have the error reports of Windows turned off.
+  (process.env.CI ? describe.skip : describe)('when a program crashes', () => {
+    it('underlines the line and scrolls to it, until the next run', async () => {
+      const editor = await open(
+        'crash.asm',
+        program(`  mov ecx, 0\n${'  nop\n'.repeat(200)}  div ecx`),
+      );
+      const { document } = editor;
+      const line = 208;
+      assert.ok(editor.visibleRanges.every(({ end }) => end.line < line));
+      await vscode.commands.executeCommand('asm.run');
+      assert.deepEqual(errorLines(document), []);
+      await waitFor('the crash', () => errorLines(document).length > 0);
+      assert.deepEqual(errorLines(document), ['  div ecx']);
+      assert.match(problemsOf('crash.asm')[0], /crashed here\. Division by zero: "ecx" is 0/);
+      await waitFor('the line to be visible', () =>
+        editor.visibleRanges.some(({ start, end }) => start.line <= line && line <= end.line),
+      );
+      await editor.edit((edit) => edit.replace(document.lineAt(line).range, '  nop'));
+      await vscode.commands.executeCommand('asm.run');
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      assert.deepEqual(errorLines(document), []);
+    });
+
+    it('does not underline another line when the file has changed', async () => {
+      const text = program('  push dword 1500\n  call [Sleep]\n  mov ecx, 0\n  div ecx').replace(
+        'extern exit',
+        'extern exit, Sleep\nimport Sleep kernel32.dll',
+      );
+      const editor = await open('changed.asm', text);
+      await vscode.commands.executeCommand('asm.run');
+      await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), '; one\n; two\n'));
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      assert.deepEqual(errorLines(editor.document), []);
+      await editor.document.save();
+    });
+  });
+
+  it('shows help for the word under the mouse', async () => {
+    const text = program(
+      '  div dword [n] ; mul\n  mov al, 0FFh\n  call twice\n  jmp nowhere',
+    ).replace('segment code', '  ; How many.\n  n dd 5\nsegment code');
+    const { document } = await open('hover.asm', text);
+    assert.match(await hover(document, 'div'), /The program crashes if the divisor is 0/);
+    assert.match(await hover(document, '0FFh'), /255/);
+    assert.match(await hover(document, '[n]', 1), /; How many\.\nn dd 5\n.*hover\.asm, line 7/s);
+    assert.equal(await hover(document, 'mul'), '');
+    assert.equal(await hover(document, 'nowhere'), '');
+  });
+
+  it('jumps to a name in this file and in another one, also before it is saved', async () => {
+    writeFileSync(join(folder, 'jump part.asm'), 'bits 32\n');
+    const other = await open('jump part.asm', 'bits 32\n');
+    await other.edit((edit) =>
+      edit.insert(new vscode.Position(1, 0), 'global far_away\n\nfar_away:\n  ret\n'),
+    );
+    const text = program('.again:\n  call far_away\n  jmp .again');
+    const { document } = await open('jump.asm', text);
+    assert.deepEqual(await definition(document, 'jmp .again', 4), ['jump.asm', '.again:']);
+    assert.deepEqual(await definition(document, 'far_away'), ['jump part.asm', 'far_away:']);
+    assert.equal(await definition(document, 'exit'), undefined);
+    await other.document.save();
   });
 
   it('adds a missing "global" to the other file', async () => {
@@ -410,6 +492,34 @@ function countOllyDbg(program: string): number {
 function errorLines(document: vscode.TextDocument): string[] {
   const problems = vscode.languages.getDiagnostics(document.uri);
   return problems.map((problem) => document.lineAt(problem.range.start.line).text);
+}
+
+/** The help that VS Code shows for a piece of the code. */
+async function hover(document: vscode.TextDocument, text: string, offset = 0): Promise<string> {
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    document.uri,
+    document.positionAt(document.getText().indexOf(text) + offset),
+  );
+  return hovers
+    .flatMap(({ contents }) => contents)
+    .map((content) => (typeof content === 'string' ? content : content.value))
+    .join('\n')
+    .replaceAll('&nbsp;', ' ');
+}
+
+/** The file and the line that VS Code jumps to for a piece of the code. */
+async function definition(document: vscode.TextDocument, text: string, offset = 0) {
+  const [place] = await vscode.commands.executeCommand<vscode.Location[]>(
+    'vscode.executeDefinitionProvider',
+    document.uri,
+    document.positionAt(document.getText().indexOf(text) + offset),
+  );
+  if (!place) {
+    return undefined;
+  }
+  const target = await vscode.workspace.openTextDocument(place.uri);
+  return [basename(target.fileName), target.lineAt(place.range.start).text];
 }
 
 /** Chooses a fix from the lightbulb on the first error. */

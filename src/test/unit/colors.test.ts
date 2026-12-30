@@ -66,7 +66,7 @@ describe('the colors', () => {
     return found;
   }
 
-  it('cover a program as it is written in the course', () => {
+  it('cover a program that uses the usual parts of NASM', () => {
     const code = `bits 32 ; comment
 global start
 extern exit, printf

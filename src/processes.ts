@@ -1,6 +1,7 @@
 import { exec, execFile, spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { sameName } from './modules';
 
 export interface Result {
   code: number;
@@ -16,10 +17,11 @@ export function run(
   file: string,
   args: string[],
   cwd: string,
-  env: NodeJS.ProcessEnv = process.env,
+  options: { env?: NodeJS.ProcessEnv; encoding?: BufferEncoding } = {},
 ): Promise<Result> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { cwd, env, windowsHide: true }, (error, stdout, stderr) => {
+    const all = { encoding: 'utf8' as const, ...options, cwd, windowsHide: true };
+    execFile(file, args, all, (error, stdout, stderr) => {
       if (error && typeof error.code !== 'number') {
         reject(new Error(error.message, { cause: error }));
       } else {
@@ -29,7 +31,22 @@ export function run(
   });
 }
 
+/** Tries again for a second while another program, such as a virus scanner, holds a file. */
+export async function whenFree<T>(task: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await task();
+    } catch (error) {
+      if (i === 20 || (error as NodeJS.ErrnoException).code !== 'EBUSY') {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
+
 const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+export const powershell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 /** Stops a process and the ones it started. */
 export async function stopTree(pid: number): Promise<void> {
@@ -52,12 +69,42 @@ export async function stopProgram(exe: string): Promise<void> {
     $ids = @($debuggers.Id) + @($programs.ProcessId) | Where-Object { $_ }
     Stop-Process -Force -Id $ids
     Wait-Process -Timeout 5 -Id $ids`;
-  await run(
-    join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    system32,
-    { ...process.env, ASM_RUNNER_EXE: exe },
-  );
+  await run(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], system32, {
+    env: { ...process.env, ASM_RUNNER_EXE: exe },
+  });
+}
+
+/**
+ * Where a program crashed, from the event log of Windows. There is nothing in it if error reporting
+ * is turned off on this computer.
+ */
+export async function readCrash(
+  exe: string,
+  since: Date,
+  tries = 10,
+): Promise<{ module: string; address: number } | undefined> {
+  const query = `*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[@SystemTime>='${since.toISOString()}']]]`;
+  const args = ['qe', 'Application', `/q:${query}`, '/rd:true', '/c:20', '/f:xml', '/uni:true'];
+  // Windows writes it before the program ends, or a moment later.
+  for (let i = 0; i < tries; i++) {
+    const { stdout } = await run(join(system32, 'wevtutil.exe'), args, system32, {
+      encoding: 'utf16le',
+    });
+    for (const [event] of stdout.matchAll(/<EventData>.*?<\/EventData>/gs)) {
+      const values = [...event.matchAll(/<Data[^>]*>([^<]*)<\/Data>/g)].map(([, text]) => text);
+      const [name, , , module, , , , address] = values.map(unescapeXml);
+      if (sameName(name, basename(exe))) {
+        return { module, address: parseInt(address, 16) };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return undefined;
+}
+
+function unescapeXml(text: string): string {
+  const signs: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  return text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => signs[name]);
 }
 
 /** Opens a program in OllyDbg. `closed` is done when the user or `stopTree` closes OllyDbg. */

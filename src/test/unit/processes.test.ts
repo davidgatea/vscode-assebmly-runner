@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, stopProgram, stopTree } from '../../processes';
+import { run, stopProgram, stopTree, whenFree } from '../../processes';
 
 const ping = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE');
 
@@ -26,6 +26,30 @@ describe('run', () => {
 
   it('rejects when the program does not exist', async () => {
     await assert.rejects(run(join(tmpdir(), 'no-such-program.exe'), [], tmpdir()), /ENOENT/);
+  });
+});
+
+describe('whenFree', () => {
+  const fail = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
+
+  it('tries again while another program holds the file', async () => {
+    let tries = 0;
+    const result = await whenFree(() => (++tries < 4 ? fail('EBUSY') : Promise.resolve('done')));
+    assert.equal(result, 'done');
+    assert.equal(tries, 4);
+  });
+
+  it('gives up at once when waiting does not help, and else after a while', async () => {
+    let tries = 0;
+    await assert.rejects(
+      whenFree(() => (tries++, fail('ENOENT'))),
+      /ENOENT/,
+    );
+    assert.equal(tries, 1);
+    await assert.rejects(
+      whenFree(() => fail('EBUSY')),
+      /EBUSY/,
+    );
   });
 });
 

@@ -12,20 +12,30 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 
 ## Code
 
-| File               | What it does                                               |
-| ------------------ | ---------------------------------------------------------- |
-| `src/extension.ts` | The commands, the terminal and everything else in VS Code  |
-| `src/build.ts`     | Builds a program with NASM and ALINK                       |
-| `src/modules.ts`   | Finds the other files that a program needs                 |
-| `src/messages.ts`  | Turns the output of NASM and ALINK into errors with a line |
-| `src/fixes.ts`     | Works out where the lines of a one-click fix go            |
-| `src/problems.ts`  | Shows the errors in VS Code, with their fixes              |
-| `src/msvcrt.ts`    | The C functions that a program can import                  |
-| `src/processes.ts` | Starts and stops programs and OllyDbg                      |
-| `src/template.ts`  | The program that `F7` inserts                              |
-| `syntaxes/`        | The colors, the brackets and the sign for comments         |
+| File                  | What it does                                                       |
+| --------------------- | ------------------------------------------------------------------ |
+| `src/extension.ts`    | The commands, the terminal and everything else in VS Code          |
+| `src/build.ts`        | Builds a program with NASM and ALINK                               |
+| `src/modules.ts`      | Finds the other files that a program needs                         |
+| `src/messages.ts`     | Turns the output of NASM and ALINK into errors with a line         |
+| `src/sizes.ts`        | Works out which size is missing, such as `dword`                   |
+| `src/fixes.ts`        | Works out where a one-click fix goes                               |
+| `src/problems.ts`     | Shows the errors in VS Code, with their fixes                      |
+| `src/listing.ts`      | Finds the source line of an address in the program                 |
+| `src/crashes.ts`      | Says why a program crashed                                         |
+| `src/shell.ts`        | Lets the terminal ask about a crash                                |
+| `src/language.ts`     | Help on hover and `Ctrl+click`                                     |
+| `src/help.ts`         | The help for registers, sizes, directives and numbers              |
+| `src/instructions.ts` | The help for instructions                                          |
+| `src/functions.ts`    | The help for C functions                                           |
+| `src/symbols.ts`      | Finds the line that defines a name                                 |
+| `src/words.ts`        | Splits a line of code into words and numbers                       |
+| `src/msvcrt.ts`       | The C functions that a program can import                          |
+| `src/processes.ts`    | Starts and stops programs and OllyDbg, and reads the crash reports |
+| `src/template.ts`     | The program that `F7` inserts                                      |
+| `syntaxes/`           | The colors, the brackets and the sign for comments                 |
 
-Only `extension.ts` and `problems.ts` use the VS Code API, so the rest can be tested without VS Code.
+Only `extension.ts`, `problems.ts` and `language.ts` use the VS Code API, so the rest can be tested without VS Code.
 
 ## Tests
 

@@ -1,8 +1,14 @@
 import { basename } from 'node:path';
 import { declared, defines, linkComments, sameName } from './modules';
 
-/** What one click does: add lines to a file, or remove the hidden mark at its start. */
-export type Fix = { file: string; add: string[] } | { file: string; removeMark: true };
+/**
+ * What one click does: add lines to a file, replace a part of the line with the problem, or remove
+ * the hidden mark at the start of the file.
+ */
+export type Fix =
+  | { file: string; add: string[] }
+  | { file: string; find: string; put: string }
+  | { file: string; removeMark: true };
 
 /** The line that begins the code of a program. */
 export const isCode = /^\s*\[?\s*(segment|section)\s+\.?(code|text)/i;
@@ -85,13 +91,34 @@ export function fixTitle(fix: Fix, code: string, shownIn: string): string {
   if ('removeMark' in fix) {
     return 'Save as UTF-8 without BOM';
   }
+  if ('put' in fix) {
+    return `Write "${fix.put}"`;
+  }
   const place = sameName(fix.file, shownIn) ? '' : ` to ${basename(fix.file)}`;
   return addText(missingLines(code, fix.add)) + place;
 }
 
-/** Whether the code already has what the fix adds. */
-export function isDone(fix: Fix, code: string): boolean {
+/** Whether the code already has what the fix writes. `line` is the line of the problem. */
+export function isDone(fix: Fix, code: string, line: number): boolean {
+  if ('put' in fix) {
+    return lineOf(code, line).includes(fix.put);
+  }
   return 'add' in fix && missingLines(code, fix.add).length === 0;
+}
+
+/** The columns of the text to replace, if the line of the problem still has it. */
+export function replacement(
+  { find }: { find: string },
+  code: string,
+  line: number,
+): { from: number; to: number } | undefined {
+  const from = lineOf(code, line).indexOf(find);
+  return from < 0 ? undefined : { from, to: from + find.length };
+}
+
+/** One line of the code, counted from 1. */
+export function lineOf(code: string, line: number): string {
+  return code.split(/\r?\n/)[line - 1] ?? '';
 }
 
 /** Whether a file starts with the hidden mark of "UTF-8 with BOM", which NASM cannot read. */

@@ -1,7 +1,9 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, dirname, join, normalize, parse } from 'node:path';
+import { readFile, rm } from 'node:fs/promises';
+import { basename, dirname, join, normalize, parse, resolve } from 'node:path';
+import { findWrongCalls, type Program } from './crashes';
 import { hasMark, type Fix } from './fixes';
+import { codeLines, isSameCode } from './listing';
 import {
   explainUndefined,
   findMissingBits,
@@ -22,6 +24,7 @@ import {
   type Source,
 } from './modules';
 import { run } from './processes';
+import { explainSize } from './sizes';
 
 export const nasm = join('nasm', 'nasm.exe');
 export const alink = join('nasm', 'ALINK.EXE');
@@ -34,6 +37,8 @@ export interface BuildResult {
   log: string;
   /** The files that the program was built from, starting with the one that was asked for. */
   sources: string[];
+  /** What to know about the program to explain a crash, if the build was good. */
+  program?: Program;
 }
 
 /** Tidies a folder path that was typed or pasted: no quotes and no trailing backslash. */
@@ -60,7 +65,7 @@ export function findTools(picked: string, needed?: string[]): string | undefined
 export function outputFiles(source: string) {
   const { dir, name } = parse(source);
   const base = join(dir, name);
-  return { lst: `${base}.lst`, obj: `${base}.obj`, exe: `${base}.exe` };
+  return { lst: `${base}.lst`, obj: `${base}.obj`, exe: `${base}.exe`, map: `${base}.map` };
 }
 
 /**
@@ -118,6 +123,9 @@ export async function build(
         all.some((other) => !isProgram(other) && declared('global', other).includes(name));
       const explained = explainName(found, part.file, stderr)
         .map((problem) => explainUndefined(problem, part, isElsewhere))
+        .map((problem) =>
+          sameName(problem.file, part.file) ? explainSize(problem, part, all) : problem,
+        )
         .map(explainMark);
       problems.push(...(await Promise.all(explained)), ...missingBits);
       return false;
@@ -131,15 +139,20 @@ export async function build(
     return missingBits.length === 0;
   };
 
+  const { exe, map } = outputFiles(source);
+  // It says where the code of every file is. A file with this name can belong to the user.
+  const hasMap = !existsSync(map);
+
   const link = () =>
     start(alink, [
       '-oPE',
+      ...(hasMap ? ['-m'] : []),
       ...(options.consoleWindow ? ['-subsys', 'console'] : []),
       '-entry',
       'start',
       // Without this, ALINK links "lab.1.obj" to "lab.1" instead of "lab.1.exe".
       '-o',
-      local(outputFiles(source).exe),
+      local(exe),
       ...linked.map(({ file }) => local(outputFiles(file).obj)),
     ]);
 
@@ -150,6 +163,20 @@ export async function build(
       files = await readSources(folder);
     }
     return files.filter(({ file }) => !linked.some((part) => sameName(part.file, file)));
+  };
+
+  /** Reads what is needed to explain a crash, while the files of NASM and ALINK are there. */
+  const describe = async (): Promise<Program> => {
+    const listings = linked.map(async (part) => ({
+      ...part,
+      listing: await readFile(outputFiles(part.file).lst, 'utf8'),
+    }));
+    // NASM looks next to the main file, and then in its own folder.
+    const include = (path: string) =>
+      [folder, join(root, 'nasm')].map((place) => resolve(place, path)).find(existsSync) ?? '';
+    const text = hasMap ? await readFile(map, 'utf8') : '';
+    const lines = codeLines(await Promise.all(listings), text, include);
+    return { parts: linked, lines: isSameCode(lines, await readFile(exe)) ? lines : [] };
   };
 
   if (!(await assemble(main))) {
@@ -172,8 +199,15 @@ export async function build(
   // Every round links at least one more file, or ends.
   for (;;) {
     const { code, stdout } = await link();
-    if (code === 0) {
-      return result(true);
+    // Without the lines, a crash can still be explained.
+    const program =
+      code === 0 ? await describe().catch(() => ({ parts: linked, lines: [] })) : undefined;
+    if (hasMap) {
+      await rm(map, { force: true });
+    }
+    if (program) {
+      problems.push(...findWrongCalls(program));
+      return { ...result(true), program };
     }
     const missing = unresolved(stdout);
     const advice = new Map<string, Advice>();

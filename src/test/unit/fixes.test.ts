@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fixTitle, insertions, isDone, type Fix } from '../../fixes';
+import { fixTitle, insertions, isDone, replacement, type Fix } from '../../fixes';
 import { cFunctions } from '../../msvcrt';
 
 const fix = (...add: string[]): Fix => ({ file: 'C:\\a\\main.asm', add });
@@ -86,13 +86,33 @@ describe('fixTitle', () => {
   });
 });
 
+describe('a fix that replaces a part of a line', () => {
+  const size: Fix = { file: 'C:\\a\\main.asm', find: '[a]', put: 'word [a]' };
+
+  it('has the new text as its title', () => {
+    assert.equal(fixTitle(size, 'mov [a], 5', 'C:\\a\\main.asm'), 'Write "word [a]"');
+  });
+
+  it('is done when its own line has the new text', () => {
+    assert.equal(isDone(size, 'mov word [a], 5\r\nmov [a], 5\r\n', 2), false);
+    assert.equal(isDone(size, 'mov [a], 5\r\nmov word [a], 5\r\n', 2), true);
+    assert.equal(isDone(size, 'mov [a], 5\r\n', 9), false);
+  });
+
+  it('changes only that part, and nothing if the line is different now', () => {
+    assert.deepEqual(replacement(size, 'nop\r\nmov [a], [a]\r\n', 2), { from: 4, to: 7 });
+    assert.equal(replacement(size, 'mov [a], 5\nnop', 2), undefined);
+    assert.equal(replacement(size, 'nop', 2), undefined);
+  });
+});
+
 describe('isDone', () => {
   it('is true when all the lines are there, however they are written', () => {
     const lines = fix('extern printf', 'import printf msvcrt.dll');
-    assert.equal(isDone(lines, 'extern printf\n; import printf msvcrt.dll\n'), false);
-    assert.equal(isDone(lines, 'EXTERN exit,printf\n  import printf  msvcrt.dll ; c\n'), true);
-    assert.equal(isDone(fix('; link: a.asm'), ';link: "A.asm"\n'), true);
-    assert.equal(isDone(fix('start:'), '  start: nop\n'), true);
+    assert.equal(isDone(lines, 'extern printf\n; import printf msvcrt.dll\n', 1), false);
+    assert.equal(isDone(lines, 'EXTERN exit,printf\n  import printf  msvcrt.dll ; c\n', 1), true);
+    assert.equal(isDone(fix('; link: a.asm'), ';link: "A.asm"\n', 1), true);
+    assert.equal(isDone(fix('start:'), '  start: nop\n', 1), true);
   });
 });
 
