@@ -255,6 +255,26 @@ start:
     }
   });
 
+  it('debugs a program made of several files, and deletes all its build files on Stop', async () => {
+    writeFileSync(
+      join(folder, 'endless.asm'),
+      'bits 32\nglobal endless\nsegment code use32 class=code\nendless:\n  jmp endless\n',
+    );
+    await open(
+      'parts.asm',
+      program('  call endless').replace('extern exit', 'extern exit, endless'),
+    );
+    void vscode.commands.executeCommand('asm.debug');
+    const exe = join(folder, 'parts.exe');
+    await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
+    assert.equal(countOllyDbg('parts.exe'), 1);
+    await vscode.commands.executeCommand('asm.stop');
+    for (const name of ['parts.exe', 'parts.obj', 'parts.lst', 'endless.obj', 'endless.lst']) {
+      await waitFor(`${name} to be deleted`, () => !existsSync(join(folder, name)));
+    }
+    assert.ok(existsSync(join(folder, 'endless.asm')));
+  });
+
   it('leaves no .lst or .obj behind when the build fails', async () => {
     await open('unlinked.asm', 'bits 32\nsegment code\n  nop\n');
     await vscode.commands.executeCommand('asm.run');
