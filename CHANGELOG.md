@@ -1,5 +1,10 @@
 # Change Log
 
+### 0.1.2
+* Fixed the run command.
+
+### 0.1.1
+* Removed the comments from the assembly template.
 
 ### 0.1.0
 * Save file before compiling.

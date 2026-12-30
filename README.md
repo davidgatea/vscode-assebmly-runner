@@ -10,7 +10,7 @@ Asm Tools for OllyDbg is required to be downloaded. It can be downloaded from [h
 
 You need to set the path of the Asm Tools in the settings of the extension.
 
-![Usage](images/usage.gif)
+![Usage](https://github.com/davidg0022/vscode-assebmly-runner/raw/HEAD/images/usage.gif)
 
 ## Features
 

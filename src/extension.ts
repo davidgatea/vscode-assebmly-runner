@@ -296,13 +296,30 @@ export function activate(context: vscode.ExtensionContext) {
 		await startExecutable(nasmCommand);
 		await startExecutable(alinkCommand);
 		
-		const terminal = vscode.window.createTerminal({
-			name: 'Assembly',
-			hideFromUser: false
+		// check if there is already a terminal with the same name
+		const terminals = vscode.window.terminals;
+		var terminalExists = false;
+		terminals.forEach(terminal => {
+			if (terminal.name === 'Assembly') {
+				terminalExists = true;
+			}
 		});
-		terminal.show();
-		terminal.sendText(runCommand);
-
+		// if there is no terminal with the same name, create a new one
+		if (!terminalExists) {
+			const terminal = vscode.window.createTerminal({
+				name: 'Assembly',
+				hideFromUser: false
+			});
+			terminal.show();
+			terminal.sendText('& ' + runCommand + '\n');
+		}
+		else {
+			const terminal = vscode.window.terminals.find(terminal => terminal.name === 'Assembly');
+			terminal?.show();
+			// clear the terminal
+			terminal?.sendText('cls\n');
+			terminal?.sendText('& ' + runCommand + '\n');
+		}
 
 		currentDebugFileExecutable = fileExecutableName!;
 
@@ -314,28 +331,21 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 	const template = vscode.commands.registerCommand('asm.template', async () => {
-		const template = 
-`bits 32 ;assembling for the 32 bits architecture
+		const template = `bits 32
 global start
 
-; we ask the assembler to give global visibility to the symbol called start 
-;(the start label will be the entry point in the program) 
-extern exit ; we inform the assembler that the exit symbol is foreign; it exists even if we won't be defining it
-import exit msvcrt.dll  ; we specify the external library that defines the symbol
-		; msvcrt.dll contains exit, printf and all the other important C-runtime functions
+extern exit
+import exit msvcrt.dll
 
-; our variables are declared here (the segment is called data) 
 segment data use32 class=data
-; ... 
 
-; the program code will be part of a segment called code
+
 segment code use32 class=code
 start:
-; ... 
 
-	; call exit(0) ), 0 represents status code: SUCCESS
-	push dword 0 ; saves on stack the parameter of the function exit
-	call [exit] ; function exit is called in order to end the execution of the program`;
+
+	push dword 0 
+	call [exit] `;
 		// Get the current text editor
 		const editor = vscode.window.activeTextEditor;
 		// check if the editor has a file open with text in it

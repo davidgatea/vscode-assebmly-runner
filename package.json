@@ -2,8 +2,8 @@
   "name": "asmollydbg",
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
-  "description": "Run Assembly code in OllyDbg",
-  "version": "0.1.0",
+  "description": "Run Assembly (NASM) code in OllyDbg",
+  "version": "0.1.2",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"
@@ -111,7 +111,7 @@
     },
     "configuration": {
       "type": "object",
-      "title": "Run Code configuration",
+      "title": "Assembly Runner",
       "properties": {
         "asm.deleteExeFileAfterRun": {
           "type": "boolean",
@@ -151,7 +151,7 @@
         },
         "asm.showTerminalInDebugMode": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Whether to show the Terminal in debug mode.",
           "scope": "resource"
         },
