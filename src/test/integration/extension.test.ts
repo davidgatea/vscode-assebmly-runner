@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 
@@ -153,6 +153,29 @@ describe('Assembly Runner', () => {
     } finally {
       await settings.update('executablePath', tools, vscode.ConfigurationTarget.Global);
     }
+  });
+
+  it('runs a program in its own folder, so that it finds its files there', async () => {
+    mkdirSync(join(folder, "lab [8] it's"), { recursive: true });
+    const text = `bits 32
+global start
+extern exit, fopen
+import exit msvcrt.dll
+import fopen msvcrt.dll
+segment data use32 class=data
+  name db "ana.txt", 0
+  mode db "w", 0
+segment code use32 class=code
+start:
+  push dword mode
+  push dword name
+  call [fopen]
+  push dword 0
+  call [exit]
+`;
+    await open("lab [8] it's\\files [1].asm", text);
+    await vscode.commands.executeCommand('asm.run');
+    await waitFor('ana.txt', () => existsSync(join(folder, "lab [8] it's", 'ana.txt')));
   });
 
   it('uses one terminal for every run', async () => {

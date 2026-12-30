@@ -1,5 +1,5 @@
 import { rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import {
   alink,
@@ -40,15 +40,15 @@ class AssemblyRunner {
   private readonly problems = vscode.languages.createDiagnosticCollection('asm');
   private readonly output = vscode.window.createOutputChannel('Assembly Runner');
   private terminal?: vscode.Terminal;
-  /** The .exe file that was started last. */
-  private program?: string;
+  /** Every .exe file that was started. One can still be starting when Stop looks for it. */
+  private readonly programs: Set<string>;
   /** The open OllyDbg. `closed` is done when it is gone and its files are deleted. */
   private debugger?: { pid?: number; closed: Promise<void> };
   private busy = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     // Remembered, so that Stop still works after VS Code reloads.
-    this.program = context.workspaceState.get('program');
+    this.programs = new Set(context.workspaceState.get<string[]>('programs'));
     context.subscriptions.push(
       this.problems,
       this.output,
@@ -88,8 +88,10 @@ class AssemblyRunner {
     }
     this.terminal.show();
     this.updateOwnTerminal();
-    // PowerShell also ends a string at a curly quote. Doubling a quote keeps it as text.
-    this.terminal.sendText(`& '${exe.replace(/['‘’‚‛]/g, '$&$&')}'`);
+    // In its own folder, as in OllyDbg, so that the program finds its files there.
+    this.terminal.sendText(
+      `Set-Location -LiteralPath ${quote(dirname(exe))}; & ${quote(`.\\${basename(exe)}`)}`,
+    );
   }
 
   private async debug() {
@@ -126,9 +128,7 @@ class AssemblyRunner {
       // An OllyDbg that runs as administrator cannot be stopped from here, so do not wait forever.
       await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5000))]);
     }
-    if (this.program) {
-      await stopProgram(this.program);
-    }
+    await Promise.all([...this.programs].map(stopProgram));
   }
 
   /** Runs one build at a time. A second key press while one is going does nothing. */
@@ -163,13 +163,11 @@ class AssemblyRunner {
     if (!root) {
       return undefined;
     }
-    await this.stop();
     const { exe } = outputFiles(document.fileName);
-    this.program = exe;
-    await this.context.workspaceState.update('program', exe);
     // It can still be running from before VS Code was restarted.
-    await stopProgram(exe);
-
+    this.programs.add(exe);
+    await this.context.workspaceState.update('programs', [...this.programs]);
+    await this.stop();
     const settings = vscode.workspace.getConfiguration(undefined, document);
     try {
       const consoleWindow = hasConsole(settings);
@@ -255,6 +253,11 @@ class AssemblyRunner {
       }
     }
   }
+}
+
+/** A PowerShell string. It also ends at a curly quote, and doubling a quote keeps it as text. */
+function quote(text: string): string {
+  return `'${text.replace(/['‘’‚‛]/g, '$&$&')}'`;
 }
 
 function toDiagnostic({ line, message, severity }: Problem): vscode.Diagnostic {

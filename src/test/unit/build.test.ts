@@ -158,6 +158,15 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
     assert.match(result.problems[0].message, /rename/i);
   });
 
+  it('says how to save a file that starts with a byte order mark', async () => {
+    const include = write('part.asm', '\ufeff%define ANSWER 42\n');
+    const source = write('main.asm', `%include "part.asm"\n${hello}`);
+    const result = await build(source, tools, { consoleWindow: true });
+    assert.equal(result.ok, false);
+    assert.equal(result.problems[0].file, include);
+    assert.match(result.problems[0].message, /UTF-8 without BOM/);
+  });
+
   it('does not pass off another file as this one when NASM drops the diacritics', async () => {
     write('aa.asm', hello);
     const result = await build(write('ăa.asm', hello), tools, { consoleWindow: true });

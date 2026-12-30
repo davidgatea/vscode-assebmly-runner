@@ -6,6 +6,7 @@
 - All errors and warnings are shown, on the right lines and in the right files. Before, only the first one was.
 - When linking fails, the message now says why. Before, it only said "Command failed".
 - Programs now build in folders with letters such as `ș`, `ț` and `ă`.
+- Run now starts the program in the folder of its source file, as Debug does, so both find the same files.
 - Files with more than one dot in the name, such as `lab.1.asm`, now build.
 - `%include` now finds files next to the source file.
 - Run now works when the default terminal is Command Prompt or Git Bash.

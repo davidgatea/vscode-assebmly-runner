@@ -95,6 +95,8 @@ describe('parseAlink', () => {
       [2, 2],
     );
     assert.match(problems[0].message, /import exit msvcrt\.dll/);
+    // It can also be a function of the student, in a file that is not linked.
+    assert.match(problems[0].message, /C function/);
     assert.match(problems[1].message, /import printf msvcrt\.dll/);
   });
 

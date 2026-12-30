@@ -68,7 +68,7 @@ function explain(reason: string, name: string | undefined): string {
     return `Add "global start" and a "start:" label. (ALINK: ${reason})`;
   }
   if (name) {
-    return `Add an import, such as "import ${name} msvcrt.dll". (ALINK: ${reason})`;
+    return `Add "import ${name} msvcrt.dll" if it is a C function. (ALINK: ${reason})`;
   }
   if (reason.startsWith('Error writing to file')) {
     return `Close the program: its .exe is in use, or read-only. (ALINK: ${reason})`;

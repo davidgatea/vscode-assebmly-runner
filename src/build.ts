@@ -65,7 +65,8 @@ export async function build(
   ]);
   const problems = parseNasm(assembled.stderr, source);
   if (assembled.code !== 0) {
-    return { ok: false, problems: explainName(problems, source, assembled.stderr), log };
+    const explained = explainName(problems, source, assembled.stderr);
+    return { ok: false, problems: await Promise.all(explained.map(explainMark)), log };
   }
 
   const linked = await start(alink, [
@@ -92,6 +93,17 @@ export async function build(
 function badName(source: string): Problem {
   const message = `Rename the file without diacritics: NASM cannot open "${basename(source)}".`;
   return { file: source, line: 1, severity: 'error', message };
+}
+
+/** NASM reads the hidden mark at the start of a "UTF-8 with BOM" file as code. */
+async function explainMark(problem: Problem): Promise<Problem> {
+  if (problem.line !== 1 || !existsSync(problem.file)) {
+    return problem;
+  }
+  const start = (await readFile(problem.file)).subarray(0, 3).toString('hex');
+  const message =
+    'Save the file as UTF-8 without BOM: click "UTF-8 with BOM" at the bottom right of VS Code.';
+  return start === 'efbbbf' ? { ...problem, message } : problem;
 }
 
 function explainName(problems: Problem[], source: string, output: string): Problem[] {
