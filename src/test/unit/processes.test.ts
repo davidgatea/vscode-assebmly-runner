@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, stopProgram, stopTree } from '../../processes';
+import { run, stopProgram, stopTree, whenFree } from '../../processes';
 
 const ping = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE');
 
@@ -26,6 +26,30 @@ describe('run', () => {
 
   it('rejects when the program does not exist', async () => {
     await assert.rejects(run(join(tmpdir(), 'no-such-program.exe'), [], tmpdir()), /ENOENT/);
+  });
+});
+
+describe('whenFree', () => {
+  const fail = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
+
+  it('tries again while another program holds the file', async () => {
+    let tries = 0;
+    const result = await whenFree(() => (++tries < 4 ? fail('EBUSY') : Promise.resolve('done')));
+    assert.equal(result, 'done');
+    assert.equal(tries, 4);
+  });
+
+  it('gives up at once when waiting does not help, and else after a while', async () => {
+    let tries = 0;
+    await assert.rejects(
+      whenFree(() => (tries++, fail('ENOENT'))),
+      /ENOENT/,
+    );
+    assert.equal(tries, 1);
+    await assert.rejects(
+      whenFree(() => fail('EBUSY')),
+      /EBUSY/,
+    );
   });
 });
 
@@ -65,6 +89,13 @@ describe('run', () => {
     await stopProgram(mine.exe);
     rmSync(mine.exe);
     assert.equal(other.child.exitCode, null);
+  });
+
+  it('stops the program when its folder has another path too', async () => {
+    const { exe } = await start('mine');
+    symlinkSync(join(folder, 'mine'), join(folder, 'link'), 'junction');
+    await stopProgram(join(folder, 'link', 'program.exe'));
+    rmSync(exe);
   });
 
   it('closes an OllyDbg that has the program open, because it would keep the file locked', async () => {

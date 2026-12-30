@@ -7,6 +7,8 @@ Write 32-bit NASM programs in VS Code, run them in the terminal and debug them i
 - **Run** a program with `F6` and type its input in the terminal.
 - **Debug** it in OllyDbg with `F5`.
 - **See every error** on its line, and fix the common ones with one click.
+- **Know why a program crashed**, and on which line.
+- **Get help on hover** for instructions, registers, C functions and your own variables.
 - **Read your code easily**: instructions, registers, numbers and text have their own colors.
 - **Start quickly** with a template on `F7`.
 
@@ -121,6 +123,28 @@ NASM ignores this line, so the program still works everywhere else. The **Output
 
 `printf` and `scanf` use the console window, not OllyDbg. When the program waits for input, click the console window, type the value and press `Enter`.
 
+## Help on hover
+
+Hold the mouse over a word to see what it is:
+
+- an instruction: what it does, an example and the flags it changes
+- a register, a size or a line such as `resd`
+- a C function such as `printf`: how to call it
+- a number: its value in decimal, hex and binary
+- your own variable, label or macro: the line that defines it
+
+![Help for the div instruction](images/hover.png)
+
+`Ctrl+click` or `F12` on a name jumps to the line that defines it, also in another file.
+
+## Crashes
+
+If a program crashes after `F6`, the terminal says why, and the line is underlined in the code. Hold the mouse over the line to read the reason again. It goes away at the next run.
+
+![A program that divided by zero, with the reason in the terminal](images/crash.png)
+
+Windows does not always say where a program crashed. Then you see only the reason. While you debug with `F5`, OllyDbg stops at the crash instead.
+
 ## Errors
 
 Errors and warnings are underlined in the code and listed in the **Problems** panel. The full output of NASM and ALINK is in the **Output** panel, under **Assembly Runner**.
@@ -134,6 +158,8 @@ To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If th
 | Add "global start" and "start:"                    | The program must say where it begins. The template on `F7` shows how.                                            |
 | Add "bits 32"                                      | Without this line NASM makes 16-bit code, and the program crashes when it starts.                                |
 | Add "extern printf" and "import printf msvcrt.dll" | A C function needs both lines.                                                                                   |
+| Write "dword [total]"                              | NASM cannot tell how many bytes to use. The fix takes the size from the line that defines the variable.          |
+| Write "call [printf]"                              | A function from a DLL needs the brackets. Without them the program builds, but crashes.                          |
 | Add "extern double"                                | The function is in another file of your program, so this file must ask for it.                                   |
 | Add "global double" to double.asm                  | The other file has the function, but does not share it yet.                                                      |
 | Write "; link: double.asm"                         | More than one file has the same function. See [Programs made of several files](#programs-made-of-several-files). |
@@ -157,7 +183,7 @@ To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If th
 
 - Only 32-bit programs for NASM work. MASM, TASM and 16-bit DOS programs do not.
 - Only files in the same folder are linked. For a file in another folder, use `%include`. Assembly together with C is not supported.
-- If you have another extension for assembly, VS Code uses the colors of only one. To choose, click the language at the bottom right (such as **NASM 32-bit**), then **Configure File Association for '.asm'**. `F5`, `F6` and the lightbulb work with both.
+- If you have another extension for assembly, VS Code uses the colors of only one. To choose, click the language at the bottom right (such as **NASM 32-bit**), then **Configure File Association for '.asm'**. `F5`, `F6` and the lightbulb work with both. Help on hover and `Ctrl+click` need **NASM 32-bit**.
 - If `F5` and `F6` do nothing while the cursor is in the terminal, check your `terminal.integrated.commandsToSkipShell` setting. If you have your own list, add `asm.debug` and `asm.run` to it.
 
 ## Help
