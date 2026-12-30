@@ -1,0 +1,54 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that package.json allows, and the newest.
+        vscode: ['1.83.0', 'stable']
+    env:
+      ASM_TOOLS: ${{ github.workspace }}\.asm-tools\asm_tools
+      VSCODE_VERSION: ${{ matrix.vscode }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v6
+        id: tools
+        with:
+          path: .asm-tools
+          key: asm-tools-48d6b78c
+      - name: Download NASM, ALINK and OllyDbg
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe --fail --location --retry 3 --output tools.zip https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip
+          $hash = (Get-FileHash tools.zip -Algorithm SHA256).Hash
+          if ($hash -ne '48D6B78CA5980E0395A0A5A3B3A46F64AA5A1637763C8D0FA327DE7B3E691A38') { throw "Unexpected file: $hash" }
+          Expand-Archive tools.zip .asm-tools
+          Remove-Item tools.zip
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v7
+        if: matrix.vscode == 'stable'
+        with:
+          name: extension
+          path: '*.vsix'

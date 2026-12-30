@@ -1,32 +1,68 @@
 # Change Log
 
+### 0.2.0
+
+- `F5`, `F6` and `F7` now only work in `.asm` and `.nasm` files. Before, they replaced the normal keys in every file type.
+- All errors and warnings are shown, on the right lines and in the right files. Before, only the first one was.
+- When linking fails, the message now says why. Before, it only said "Command failed".
+- Programs now build in folders with letters such as `ș`, `ț` and `ă`.
+- Run now starts the program in the folder of its source file, as Debug does, so both find the same files.
+- Files with more than one dot in the name, such as `lab.1.asm`, now build.
+- `%include` now finds files next to the source file.
+- Run now works when the default terminal is Command Prompt or Git Bash.
+- `F5` and `F6` also work while the cursor is in the terminal of the last run.
+- Run, Debug and Stop no longer close every OllyDbg and every program with the same name. They close only your program and the OllyDbg that has it open.
+- The extension no longer writes to your settings when you switch tabs. You can delete `asm.showRunIconInEditorTitleMenu` and `asm.showStopIconInEditorTitleMenu` from them.
+- While you debug, the program now has a console window by default, so you can type input and see the output. To hide it, turn off `asm.showTerminalInDebugMode`.
+- Run now deletes the `.lst` and `.obj` files, as Debug already did. A failed build deletes them too. To keep them, turn off `asm.deleteLstFileAfterRun` and `asm.deleteObjFileAfterRun`.
+- The tools folder is checked every time, and you are asked again if it was moved.
+- The output of NASM and ALINK is in the Output panel.
+- Removed the setting `asm.showRunCommandInExplorerContextMenu`, which did nothing.
+
+### 0.1.2
+
+- Fixed the run command.
+
+### 0.1.1
+
+- Removed the comments from the assembly template.
 
 ### 0.1.0
-* Save file before compiling.
+
+- Save file before compiling.
 
 ### 0.0.9
-* Assembly template added.
+
+- Assembly template added.
 
 ### 0.0.8
-* Fixed error message not showing.
+
+- Fixed error message not showing.
 
 ### 0.0.7
-* Fixed path issue with nasm.
+
+- Fixed path issue with nasm.
 
 ### 0.0.6
-* Fixed error message not showing.
+
+- Fixed error message not showing.
 
 ### 0.0.5
-* Added usage instructions to the README.md file.
+
+- Added usage instructions to the README.md file.
 
 ### 0.0.4
-* Updated documentation
+
+- Updated documentation
 
 ### 0.0.3
-* Added logo and description to the extension.
+
+- Added logo and description to the extension.
 
 ### 0.0.2
-* Fiexed the issue with the extension not working on some systems.
+
+- Fixed the issue with the extension not working on some systems.
 
 ### 0.0.1
-* Initial Release
+
+- Initial Release

@@ -1,10 +1,8 @@
-.vscode/**
-.vscode-test/**
-src/**
-.gitignore
-.yarnrc
-vsc-extension-quickstart.md
-**/tsconfig.json
-**/.eslintrc.json
-**/*.map
-**/*.ts
+# Only what is listed with "!" goes into the published extension.
+**
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE
+!images/logo.png
+!out/*.js

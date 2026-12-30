@@ -1,11 +1,9 @@
 node_modules/
 out/
-dist/
 .vscode/
+.vscode-test/
+*.vsix
 *.code-workspace
 .DS_Store
 npm-debug.log
-out
-node_modules
-*.vsix
-.github
+.asm-tools/
