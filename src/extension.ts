@@ -122,7 +122,7 @@ class AssemblyRunner {
 
   /** Starts a program in the terminal. The command comes before its name. */
   private startInTerminal(exe: string, command: string): vscode.Terminal {
-    if (this.terminal && !this.terminal.exitStatus) {
+    if (this.terminal && this.isTerminalOpen()) {
       // Escape clears what is typed on the line, so that it does not run.
       this.terminal.sendText('\u001b', false);
       this.terminal.sendText('cls');
@@ -150,13 +150,17 @@ class AssemblyRunner {
    */
   private async startWaiting(exe: string): Promise<number | undefined> {
     const { stops } = this;
-    const isOpen = this.terminal !== undefined && !this.terminal.exitStatus;
-    const pid = isOpen ? await this.tryTerminal(exe, 5000) : undefined;
-    // The terminal that was open can be busy with something else. Then it stays as it is.
-    return pid === undefined && this.stops === stops ? this.tryTerminal(exe, 20_000) : pid;
+    const pid = this.isTerminalOpen() ? await this.tryTerminal(exe) : undefined;
+    return pid === undefined && this.stops === stops ? this.tryTerminal(exe) : pid;
   }
 
-  private async tryTerminal(exe: string, patience: number): Promise<number | undefined> {
+  private isTerminalOpen(): boolean {
+    return this.terminal !== undefined && !this.terminal.exitStatus;
+  }
+
+  private async tryTerminal(exe: string): Promise<number | undefined> {
+    const { stops } = this;
+    const wasOpen = this.isTerminalOpen();
     const subscriptions: vscode.Disposable[] = [];
     const pid = await new Promise<number | undefined>((resolve) => {
       this.starting = (id) => {
@@ -164,7 +168,7 @@ class AssemblyRunner {
         return true;
       };
       const terminal = this.startInTerminal(exe, 'Debug-Program');
-      const timer = setTimeout(() => resolve(undefined), patience);
+      const timer = setTimeout(() => resolve(undefined), wasOpen ? 5000 : 20_000);
       subscriptions.push(
         { dispose: () => clearTimeout(timer) },
         vscode.window.onDidCloseTerminal((closed) => {
@@ -176,7 +180,12 @@ class AssemblyRunner {
     });
     this.starting = undefined;
     vscode.Disposable.from(...subscriptions).dispose();
-    if (pid === undefined) {
+    if (pid === undefined && this.stops === stops) {
+      // The terminal that was open can be busy with something else. Then it stays as it is.
+      this.terminal = undefined;
+    } else if (pid === undefined && !wasOpen) {
+      // The user pressed Stop. Nobody has used this terminal, and it still has a command to do.
+      this.terminal?.dispose();
       this.terminal = undefined;
     }
     return pid;

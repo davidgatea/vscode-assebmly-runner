@@ -867,6 +867,38 @@ segment code`,
     assert.deepEqual(findDebugged('early.exe'), []);
   });
 
+  it('uses one terminal after Stop is pressed while the program starts', async () => {
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const exe = join(folder, 'again.exe');
+    /** Presses F5, then Stop before the program runs, and then F5 again. */
+    const debugTwice = async (untilStop: () => Promise<unknown>, stays: boolean) => {
+      const debugging = vscode.commands.executeCommand('asm.debug');
+      await untilStop();
+      await vscode.commands.executeCommand('asm.stop');
+      await debugging;
+      await waitFor('the .exe to be deleted', () => !existsSync(exe));
+      assert.deepEqual(findDebugged('again.exe'), []);
+      if (stays) {
+        find()[0].sendText("Set-Content idle.txt 'yes'");
+        await waitFor('the terminal', () => existsSync(join(folder, 'idle.txt')));
+      } else {
+        await waitFor('the terminal to close', () => find().length === 0);
+      }
+      await vscode.commands.executeCommand('asm.debug');
+      assert.ok(findDebugged('again.exe')[0].program, 'the program is not in the terminal');
+      assert.equal(find().length, 1);
+    };
+    await open('again.asm', waiting);
+    await closeTerminals();
+    // PowerShell needs a moment to start in a new terminal.
+    await debugTwice(() => waitFor('the terminal', () => find().length === 1), false);
+    await vscode.commands.executeCommand('asm.stop');
+    await waitFor('the .exe to be deleted', () => !existsSync(exe));
+    // An open terminal is ready at once, so give it something to do.
+    find()[0].sendText('Start-Sleep 3');
+    await debugTwice(() => new Promise((resolve) => setTimeout(resolve, 1500)), true);
+  });
+
   it('closes the program when OllyDbg closes', async () => {
     await open('closed.asm', waiting);
     await vscode.commands.executeCommand('asm.debug');
