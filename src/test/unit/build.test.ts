@@ -764,9 +764,14 @@ part:
           await waitUntilAt(program, 0x400000 + last.end);
         });
       };
-      // A new OllyDbg first reads all of Windows' own files, which takes a while.
-      const segments = ['segment code use32 class=code', 'segment code', 'segment .text'];
-      await Promise.all(segments.map(crash));
+      // Without "class=code", ALINK makes data of it, which Windows Server does not run.
+      const segments = [
+        'code use32 class=code',
+        'code use32 class=code align=16',
+        'text class=code',
+      ];
+      // At the same time, because a new OllyDbg first reads Windows' own files, which takes a while.
+      await Promise.all(segments.map((segment, index) => crash(`segment ${segment}`, index)));
     }).timeout(60_000);
 
     it('can have any imports, names and files of its own', async () => {
