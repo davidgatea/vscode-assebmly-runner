@@ -56,6 +56,28 @@ async function ask(command: string): Promise<string> {
 }
 
 /**
+ * Starts a program that writes to this file, and returns its process id.
+ *
+ * It gets nothing else from this process, just like a program in a terminal. OllyDbg asks Windows for
+ * the name of every open file of the program, and freezes when one is a pipe that somebody waits for.
+ * GitHub's runner has such a pipe, and gives it to every process it starts.
+ */
+export async function startAlone(exe: string, output: string): Promise<number> {
+  const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
+  const pid = await ask(`
+    $line = '/c ""' + ${quote(exe)} + '" > "' + ${quote(output)} + '""'
+    $shell = Start-Process cmd.exe $line -WindowStyle Hidden -PassThru
+    $end = (Get-Date).AddSeconds(10)
+    do {
+      $program = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($shell.Id)" |
+        Where-Object ExecutablePath -eq ${quote(exe)}
+    } until ($program -or (Get-Date) -gt $end)
+    if ($program) { $program.ProcessId } else { 'it did not start' }`);
+  assert.match(pid, /^\d+$/);
+  return Number(pid);
+}
+
+/**
  * Waits until a program stands at this address, and stays there. Without an address, that can be
  * anywhere in its own code.
  */
@@ -65,7 +87,7 @@ export async function waitUntilAt(pid: number, address?: number): Promise<void> 
   const same = await ask(`
     $same = 0
     $last = 0
-    $end = (Get-Date).AddSeconds(15)
+    $end = (Get-Date).AddSeconds(30)
     while ($same -lt 10 -and (Get-Date) -lt $end) {
       $at = [Debugging]::Next(${pid})
       if ($at -eq $last -and ${isRight}) { $same++ } else { $same = 0 }

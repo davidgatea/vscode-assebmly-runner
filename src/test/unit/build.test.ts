@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -12,14 +11,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Readable } from 'node:stream';
 import { build, cleanToolsPath, findTools, missingTools, ollydbg, outputFiles } from '../../build';
 import { canAttach } from '../../attach';
 import { explainCrash, isCrash } from '../../crashes';
 import { insertions } from '../../fixes';
-import { openOllyDbg, powershell, readCrash, run, stopTree } from '../../processes';
+import { openOllyDbg, powershell, readCrash, run, stopProgram, stopTree } from '../../processes';
 import { example } from '../../template';
-import { press, waitUntilAt } from '../debugging';
+import { press, startAlone, waitUntilAt } from '../debugging';
 
 describe('outputFiles', () => {
   it('replaces only the last extension, whatever its length', () => {
@@ -714,18 +712,18 @@ part:
     /** Starts a program, and opens it in OllyDbg while it waits. */
     const debug = async (
       exe: string,
-      task: (program: number, debuggerId: number, output: Readable) => Promise<void>,
+      task: (program: number, debuggerId: number, output: string) => Promise<void>,
     ) => {
-      const child = spawn(exe, { stdio: ['ignore', 'pipe', 'ignore'] });
-      assert.ok(child.pid);
-      const { pid, closed } = openOllyDbg(join(tools, ollydbg), exe, child.pid);
+      const output = `${exe}.txt`;
+      const program = await startAlone(exe, output);
+      const { pid, closed } = openOllyDbg(join(tools, ollydbg), exe, program);
       assert.ok(pid);
       try {
-        await task(child.pid, pid, child.stdout);
+        await task(program, pid, output);
       } finally {
         await stopTree(pid);
         await closed;
-        child.kill();
+        await stopProgram(exe);
       }
     };
 
@@ -742,19 +740,21 @@ part:
         const first = built?.lines.find(({ text }) => text === 'push dword 42');
         assert.ok(first);
         await waitUntilAt(program, 0x400000 + first.start);
-        assert.equal(output.readableLength, 0);
+        assert.equal(readFileSync(output, 'utf8'), '');
         await press(debuggerId, 'F8');
         await waitUntilAt(program, 0x400000 + first.end);
-        const printed = once(output, 'data');
         await press(debuggerId, 'F9');
-        assert.equal(String(await printed), 'Hello 42\r\n');
+        for (let i = 0; i < 100 && readFileSync(output, 'utf8') === ''; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.equal(readFileSync(output, 'utf8'), 'Hello 42\r\n');
       });
-    });
+    }).timeout(60_000);
 
     it('crashes after its last line as usual, and does not start again', async () => {
-      for (const segment of ['segment code use32 class=code', 'segment code', 'segment .text']) {
+      const crash = async (segment: string, index: number) => {
         const text = `bits 32\nglobal start\n${segment}\nstart:\n  xor eax, eax\n`;
-        const source = write('main.asm', text);
+        const source = write(`main${index}.asm`, text);
         const { program: built } = await build(source, tools, waiting);
         const last = built?.lines.at(-1);
         assert.ok(last);
@@ -763,8 +763,11 @@ part:
           await press(debuggerId, 'F9');
           await waitUntilAt(program, 0x400000 + last.end);
         });
-      }
-    });
+      };
+      // A new OllyDbg first reads all of Windows' own files, which takes a while.
+      const segments = ['segment code use32 class=code', 'segment code', 'segment .text'];
+      await Promise.all(segments.map(crash));
+    }).timeout(60_000);
 
     it('can have any imports, names and files of its own', async () => {
       const none = 'bits 32\nglobal start\nsegment code use32 class=code\nstart:\n  jmp start\n';
