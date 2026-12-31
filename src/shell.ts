@@ -31,6 +31,7 @@ function Debug-Program($path) {
   $start = New-Object Diagnostics.ProcessStartInfo ([IO.Path]::Combine($folder, $path))
   $start.WorkingDirectory = $folder
   $start.UseShellExecute = $false
+  Write-Host 'The program is open in OllyDbg. Type its input here.' -ForegroundColor DarkGray
   $program = [Diagnostics.Process]::Start($start)
   try {
     $null = Send-ToExtension ('debug ' + $program.Id)

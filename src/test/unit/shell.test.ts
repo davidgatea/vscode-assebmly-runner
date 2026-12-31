@@ -75,8 +75,9 @@ cmd /c 'exit -1073741819'; prompt; $LASTEXITCODE; prompt`;
     mkdirSync(lab);
     copyFileSync(process.execPath, join(lab, 'main.exe'));
     let id = 0;
+    const explained: number[] = [];
     const { pipe, close } = listenToShell(
-      () => Promise.resolve(''),
+      (code) => Promise.resolve(String(explained.push(code))),
       (pid) => (id = pid),
     );
     const env = {
@@ -89,10 +90,12 @@ Set-Location -LiteralPath $env:LAB; Debug-Program '.\\main.exe'; 'after'`;
     try {
       const args = ['-NoProfile', '-Command', script];
       const { stdout } = await run(powershell, args, tmpdir(), { env });
-      const [first, folderOfProgram, last] = stdout.split(/\r?\n/);
+      const [hint, first, folderOfProgram, last] = stdout.split(/\r?\n/);
+      assert.equal(hint, 'The program is open in OllyDbg. Type its input here.');
       assert.equal(first, `started ${id}`);
       assert.equal(folderOfProgram, 'in lab [2]');
       assert.equal(last, 'after');
+      assert.deepEqual(explained, []);
     } finally {
       close();
       rmSync(folder, { recursive: true, force: true, maxRetries: 5 });

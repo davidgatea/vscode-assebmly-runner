@@ -788,6 +788,14 @@ part:
         rmSync(mine);
       }
     });
+
+    it('is built without the wait when that cannot be linked', async () => {
+      const code = hello.replace('global start', 'global start, asm_runner_wait');
+      const source = write('main.asm', code.replace('start:', 'asm_runner_wait:\nstart:'));
+      const { ok, plain } = await build(source, tools, waiting);
+      assert.deepEqual({ ok, plain }, { ok: true, plain: undefined });
+      assert.deepEqual(start(outputFiles(source).exe), { stdout: 'Hello 42\r\n', ended: true });
+    });
   });
 
   it('knows which OllyDbg can open a program that runs', () => {
