@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { findDefinition, findLabel } from '../../symbols';
+import { findDefinition, findLabel, outline, type Item } from '../../symbols';
 
 const code = `bits 32
 %define SIZE 4
@@ -133,5 +133,55 @@ describe('findDefinition', () => {
     assert.equal(await find('other'), undefined);
     assert.equal(await find('nothing'), undefined);
     assert.equal(await find('.local'), undefined);
+  });
+});
+
+describe('outline', () => {
+  const show = ({ name, kind, children }: Item): string =>
+    `${kind} ${name}${children.length ? ` (${children.map(show).join(', ')})` : ''}`;
+
+  it('lists what a file defines, with the local names inside', () => {
+    assert.deepEqual(outline(code).map(show), [
+      'constant SIZE',
+      'macro print',
+      'variable n',
+      'variable list',
+      'constant Len',
+      'variable buffer',
+      'structure point (variable .x)',
+      'label start (label .next)',
+      'label double (label .next)',
+      'label tail',
+    ]);
+  });
+
+  it('knows where each one begins and ends', () => {
+    const lines = Object.fromEntries(
+      outline(code).map(({ name, line, last }) => [name, [line, last]]),
+    );
+    assert.deepEqual(lines.n, [lineOf('  n dd 5 ; how many'), lineOf('  n dd 5 ; how many')]);
+    assert.deepEqual(lines.print, [lineOf('%macro print 1'), lineOf('%endmacro')]);
+    assert.deepEqual(lines.point, [lineOf('struc point'), lineOf('endstruc')]);
+    // The comment under it belongs to the next label.
+    assert.deepEqual(lines.start, [lineOf('start:'), lineOf('  mov eax, [n]')]);
+    assert.deepEqual(lines.tail, [lineOf('tail'), lineOf('  ret')]);
+  });
+
+  it('does not take a macro from an include file for a label', () => {
+    const text = 'start:\n.next:\n  NEWLINE\n.last:\n  ret\n';
+    assert.deepEqual(outline(text, ['NEWLINE']).map(show), [
+      'label start (label .next, label .last)',
+    ]);
+  });
+
+  it('works while the file is being written', () => {
+    assert.deepEqual(outline(''), []);
+    assert.deepEqual(outline('.lonely:\n%macro open 0\n').map(show), [
+      'label .lonely',
+      'macro open',
+    ]);
+    // A label ends before the next segment.
+    const text = 'start:\n  ret\n\nsegment data use32\n';
+    assert.equal(outline(text)[0].last, 2);
   });
 });

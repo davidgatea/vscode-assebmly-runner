@@ -3,7 +3,7 @@
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
   "description": "Syntax highlighting, running and debugging for 32-bit NASM assembly, with OllyDbg",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"
@@ -68,21 +68,43 @@
         "command": "asm.template",
         "title": "📄 Assembly Template",
         "icon": "$(file-code)"
+      },
+      {
+        "command": "asm.new",
+        "title": "New Assembly Program",
+        "category": "Assembly Runner",
+        "icon": "$(new-file)",
+        "shortTitle": "Assembly Program"
+      },
+      {
+        "command": "asm.example",
+        "title": "Open the Example Program",
+        "category": "Assembly Runner"
+      },
+      {
+        "command": "asm.install",
+        "title": "Install the Tools",
+        "category": "Assembly Runner"
+      },
+      {
+        "command": "asm.chooseTools",
+        "title": "Choose the Tools Folder...",
+        "category": "Assembly Runner"
       }
     ],
     "keybindings": [
       {
-        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu",
+        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && resourceLangId == nasm32 && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
         "command": "asm.debug",
         "key": "f5"
       },
       {
-        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu",
+        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && resourceLangId == nasm32 && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
         "command": "asm.run",
         "key": "f6"
       },
       {
-        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && config.asm.showRunCommandInEditorContextMenu",
+        "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
         "command": "asm.template",
         "key": "f7"
       },
@@ -93,23 +115,23 @@
       {
         "key": "f5",
         "command": "asm.debug",
-        "when": "terminalFocus && asm.ownTerminal && config.asm.showRunCommandInEditorContextMenu"
+        "when": "terminalFocus && asm.ownTerminal && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu"
       },
       {
         "key": "f6",
         "command": "asm.run",
-        "when": "terminalFocus && asm.ownTerminal && config.asm.showRunCommandInEditorContextMenu"
+        "when": "terminalFocus && asm.ownTerminal && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu"
       }
     ],
     "menus": {
       "editor/title/run": [
         {
-          "when": "resourceExtname =~ /^\\.(asm|nasm)$/i",
+          "when": "resourceExtname =~ /^\\.(asm|nasm)$/i || resourceScheme == untitled && resourceLangId == nasm32",
           "command": "asm.debug",
           "group": "navigation"
         },
         {
-          "when": "resourceExtname =~ /^\\.(asm|nasm)$/i",
+          "when": "resourceExtname =~ /^\\.(asm|nasm)$/i || resourceScheme == untitled && resourceLangId == nasm32",
           "command": "asm.run",
           "group": "navigation"
         }
@@ -123,19 +145,25 @@
       ],
       "editor/context": [
         {
-          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && config.asm.showRunCommandInEditorContextMenu",
+          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
           "command": "asm.template",
           "group": "navigation"
         },
         {
-          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu",
+          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && resourceLangId == nasm32 && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
           "command": "asm.debug",
           "group": "navigation@1"
         },
         {
-          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.showRunCommandInEditorContextMenu",
+          "when": "editorTextFocus && resourceExtname =~ /^\\.(asm|nasm)$/i && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu || editorTextFocus && resourceScheme == untitled && resourceLangId == nasm32 && config.asm.keysAndMenu && config.asm.showRunCommandInEditorContextMenu",
           "command": "asm.run",
           "group": "navigation@1"
+        }
+      ],
+      "file/newFile": [
+        {
+          "command": "asm.new",
+          "group": "file"
         }
       ]
     },
@@ -143,41 +171,89 @@
       "type": "object",
       "title": "Assembly Runner",
       "properties": {
-        "asm.deleteExeFileAfterRun": {
-          "type": "boolean",
-          "default": true,
-          "description": "Whether to delete the .exe file after debugging.",
-          "scope": "resource"
+        "asm.toolsFolder": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The folder that contains the `nasm` and `ollydbg` folders. Leave it empty to use the tools that the extension installed.",
+          "scope": "machine-overridable",
+          "order": 1
         },
-        "asm.deleteObjFileAfterRun": {
+        "asm.debugConsole": {
           "type": "boolean",
           "default": true,
-          "description": "Whether to delete the .obj file after running.",
-          "scope": "resource"
+          "description": "Give the program a console window while you debug, so that you can type input and see the output.",
+          "scope": "resource",
+          "order": 2
         },
-        "asm.deleteLstFileAfterRun": {
+        "asm.keysAndMenu": {
           "type": "boolean",
           "default": true,
-          "description": "Whether to delete the .lst file after running.",
-          "scope": "resource"
+          "description": "Use F5, F6 and F7 in assembly files, and show Run, Debug and Template in the right-click menu.",
+          "scope": "resource",
+          "order": 3
+        },
+        "asm.keepFiles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "exe",
+              "obj",
+              "lst"
+            ],
+            "enumDescriptions": [
+              "The program. It always stays after a run.",
+              "The object file, which NASM makes and ALINK links.",
+              "The listing, with the machine code of every line."
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "description": "The build files to keep after running or debugging. The others are deleted.",
+          "scope": "resource",
+          "order": 4
         },
         "asm.executablePath": {
           "type": "string",
           "default": "",
           "description": "The assembly tools folder: the one that contains the nasm and ollydbg folders.",
-          "scope": "resource"
+          "scope": "machine-overridable",
+          "markdownDeprecationMessage": "Use `#asm.toolsFolder#` instead."
         },
         "asm.showTerminalInDebugMode": {
           "type": "boolean",
           "default": true,
           "description": "Whether the program has a console window while it is debugged.",
-          "scope": "resource"
+          "scope": "resource",
+          "markdownDeprecationMessage": "Use `#asm.debugConsole#` instead."
         },
         "asm.showRunCommandInEditorContextMenu": {
           "type": "boolean",
           "default": true,
           "description": "Whether assembly files have the Run, Debug and Template commands in the right-click menu and on F5, F6 and F7.",
-          "scope": "resource"
+          "scope": "resource",
+          "markdownDeprecationMessage": "Use `#asm.keysAndMenu#` instead, and remove this one. While it is off, the keys and the menu stay off."
+        },
+        "asm.deleteExeFileAfterRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to delete the .exe file after debugging.",
+          "scope": "resource",
+          "markdownDeprecationMessage": "Use `#asm.keepFiles#` instead."
+        },
+        "asm.deleteObjFileAfterRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to delete the .obj file after running.",
+          "scope": "resource",
+          "markdownDeprecationMessage": "Use `#asm.keepFiles#` instead."
+        },
+        "asm.deleteLstFileAfterRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to delete the .lst file after running.",
+          "scope": "resource",
+          "markdownDeprecationMessage": "Use `#asm.keepFiles#` instead."
         }
       }
     },
@@ -186,7 +262,74 @@
         "asm.debug",
         "asm.run"
       ]
-    }
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with Assembly Runner",
+        "description": "Write 32-bit NASM programs, run them in the terminal and debug them in OllyDbg.",
+        "when": "isWindows",
+        "steps": [
+          {
+            "id": "tools",
+            "title": "Install the tools",
+            "description": "The extension needs NASM, ALINK and OllyDbg. It downloads them for you (10 MB).\n[Install the Tools](command:asm.install)\nDo you have them already? [Choose their folder](command:asm.chooseTools).",
+            "media": {
+              "markdown": "walkthrough/tools.md"
+            },
+            "completionEvents": [
+              "onContext:asm.hasTools",
+              "onSettingChanged:asm.toolsFolder"
+            ]
+          },
+          {
+            "id": "example",
+            "title": "Open a program",
+            "description": "The example reads a number and prints another one.\n[Open the Example](command:asm.example)\nFor an empty program, use **File > New File...** or [click here](command:asm.new).",
+            "media": {
+              "image": "images/run.png",
+              "altText": "A program in VS Code, with its output in the terminal"
+            },
+            "completionEvents": [
+              "onCommand:asm.example",
+              "onCommand:asm.new"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "Run it with F6",
+            "description": "The program starts in the terminal. Type its input there and press `Enter`.\nThe buttons at the top right of the editor do the same as the keys.",
+            "media": {
+              "image": "images/run.png",
+              "altText": "A program in VS Code, with its output in the terminal"
+            },
+            "completionEvents": [
+              "onCommand:asm.run"
+            ]
+          },
+          {
+            "id": "debug",
+            "title": "Debug it with F5",
+            "description": "OllyDbg opens and shows the registers and the memory after every instruction.",
+            "media": {
+              "markdown": "walkthrough/debug.md"
+            },
+            "completionEvents": [
+              "onCommand:asm.debug"
+            ]
+          },
+          {
+            "id": "fix",
+            "title": "Fix errors with one click",
+            "description": "Errors are underlined in the code. Click a red line and press `Ctrl+.` to see what can be done.",
+            "media": {
+              "image": "images/errors.png",
+              "altText": "The lightbulb menu on a line with a missing import"
+            }
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

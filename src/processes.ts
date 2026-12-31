@@ -17,7 +17,7 @@ export function run(
   file: string,
   args: string[],
   cwd: string,
-  options: { env?: NodeJS.ProcessEnv; encoding?: BufferEncoding } = {},
+  options: { env?: NodeJS.ProcessEnv; encoding?: BufferEncoding; signal?: AbortSignal } = {},
 ): Promise<Result> {
   return new Promise((resolve, reject) => {
     const all = { encoding: 'utf8' as const, ...options, cwd, windowsHide: true };
@@ -31,13 +31,19 @@ export function run(
   });
 }
 
-/** Tries again for a second while another program, such as a virus scanner, holds a file. */
-export async function whenFree<T>(task: () => Promise<T>): Promise<T> {
-  for (let i = 0; ; i++) {
+/** Tries again while another program, such as a virus scanner, holds a file. `wait` is in ms. */
+export async function whenFree<T>(
+  task: () => Promise<T>,
+  { wait = 1000, signal }: { wait?: number; signal?: AbortSignal } = {},
+): Promise<T> {
+  const end = Date.now() + wait;
+  for (;;) {
+    signal?.throwIfAborted();
     try {
       return await task();
     } catch (error) {
-      if (i === 20 || (error as NodeJS.ErrnoException).code !== 'EBUSY') {
+      const { code = '' } = error as NodeJS.ErrnoException;
+      if (Date.now() > end || !/^(EBUSY|EPERM|EACCES)$/.test(code)) {
         throw error;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));

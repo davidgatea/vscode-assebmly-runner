@@ -16,56 +16,24 @@ Write 32-bit NASM programs in VS Code, run them in the terminal and debug them i
 
 You need Windows. The tools do not run on other systems.
 
-1. Create a file with a name like `main.asm`, open it in VS Code and paste this program:
+1. Open the Command Palette with `Ctrl+Shift+P` and choose **Assembly Runner: Open the Example Program**.
+2. Press `F6` and choose where to save it.
+3. The first time, choose **Install the tools**. The extension downloads NASM, ALINK and OllyDbg (10 MB), and then runs the program.
+4. Type a number in the terminal and press `Enter`.
 
-   ```nasm
-   bits 32
-   global start
+To write your own program, choose **File > New File... > Assembly Program**.
 
-   extern exit, printf, scanf
-   import exit msvcrt.dll
-   import printf msvcrt.dll
-   import scanf msvcrt.dll
+![The page that helps you start](images/start.png)
 
-   segment data use32 class=data
-       n        dd 0
-       question db "n = ", 0
-       format   db "%d", 0
-       answer   db "Twice n is %d", 10, 0
+### The tools
 
-   segment code use32 class=code
-   start:
-       push dword question
-       call [printf]
-       add esp, 4
+They come from [www.cs.ubbcluj.ro](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip). The extension checks that the file is the one it was tested with, and keeps the tools in its own folder. Nothing else on your computer changes.
 
-       push dword n
-       push dword format
-       call [scanf]
-       add esp, 4 * 2
-
-       mov eax, [n]
-       add eax, eax
-
-       push eax
-       push dword answer
-       call [printf]
-       add esp, 4 * 2
-
-       push dword 0
-       call [exit]
-   ```
-
-2. Press `F6`. The first time, the extension asks for NASM, ALINK and OllyDbg:
-   - **Download the tools** opens [ASM_tools.zip](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip) in your browser. Unzip it, for example to `C:\`.
-   - **Choose the tools folder** then asks where it is.
-3. Type a number in the terminal and press `Enter`.
-
-To change the tools folder later, open the settings and search for **Asm: Executable Path**.
+If you have the tools already, or want to use another version, choose **Assembly Runner: Choose the Tools Folder...** in the Command Palette.
 
 ## Commands
 
-They work in `.asm` and `.nasm` files. You can also use the buttons at the top right of the editor, the right-click menu or the Command Palette.
+They work in `.asm` and `.nasm` files, and in a new assembly program that you did not save yet. You can also use the buttons at the top right of the editor, the right-click menu or the Command Palette.
 
 | Command           | Key          | What it does                                               |
 | ----------------- | ------------ | ---------------------------------------------------------- |
@@ -73,6 +41,15 @@ They work in `.asm` and `.nasm` files. You can also use the buttons at the top r
 | Run Code          | `F6`         | Saves and builds the file, then runs it in the terminal    |
 | Assembly Template | `F7`         | Replaces the file with a starter program                   |
 | Stop debugging    | `Ctrl+Alt+M` | Closes OllyDbg and stops the program that was started last |
+
+These are in the Command Palette, under **Assembly Runner**:
+
+| Command                    | What it does                                   |
+| -------------------------- | ---------------------------------------------- |
+| New Assembly Program       | Opens a new file with a starter program        |
+| Open the Example Program   | Opens a program that reads and prints a number |
+| Install the Tools          | Downloads NASM, ALINK and OllyDbg              |
+| Choose the Tools Folder... | Uses the tools that you have already           |
 
 `Ctrl+/` turns the selected lines into comments, and back.
 
@@ -135,7 +112,7 @@ Hold the mouse over a word to see what it is:
 
 ![Help for the div instruction](images/hover.png)
 
-`Ctrl+click` or `F12` on a name jumps to the line that defines it, also in another file.
+`Ctrl+click` or `F12` on a name jumps to the line that defines it, also in another file. `Ctrl+Shift+O` lists the labels, variables and macros of the file, and so does the **Outline** panel.
 
 ## Crashes
 
@@ -170,20 +147,20 @@ To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If th
 
 ## Settings
 
-| Setting                                 | Default | What it does                                       |
-| --------------------------------------- | ------- | -------------------------------------------------- |
-| `asm.executablePath`                    |         | The assembly tools folder                          |
-| `asm.showTerminalInDebugMode`           | `true`  | Gives the program a console window while you debug |
-| `asm.showRunCommandInEditorContextMenu` | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu |
-| `asm.deleteLstFileAfterRun`             | `true`  | Deletes the `.lst` file after running or debugging |
-| `asm.deleteObjFileAfterRun`             | `true`  | Deletes the `.obj` file after running or debugging |
-| `asm.deleteExeFileAfterRun`             | `true`  | Deletes the `.exe` file after debugging            |
+| Setting            | Default | What it does                                                                       |
+| ------------------ | ------- | ---------------------------------------------------------------------------------- |
+| `asm.toolsFolder`  |         | The folder with your own tools. Leave it empty to use the ones that were installed |
+| `asm.debugConsole` | `true`  | Gives the program a console window while you debug                                 |
+| `asm.keysAndMenu`  | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu                                 |
+| `asm.keepFiles`    | `[]`    | The build files to keep: `"exe"`, `"obj"`, `"lst"`. The others are deleted         |
+
+The names from before 0.6.0, such as `asm.executablePath`, still work. If you use both, the new one counts. The exception is `asm.showRunCommandInEditorContextMenu`: while it is `false`, the keys and the menu stay off.
 
 ## Good to know
 
 - Only 32-bit programs for NASM work. MASM, TASM and 16-bit DOS programs do not.
 - Only files in the same folder are linked. For a file in another folder, use `%include`. Assembly together with C is not supported.
-- If you have another extension for assembly, VS Code uses the colors of only one. To choose, click the language at the bottom right (such as **NASM 32-bit**), then **Configure File Association for '.asm'**. `F5`, `F6` and the lightbulb work with both. Help on hover and `Ctrl+click` need **NASM 32-bit**.
+- If you have another extension for assembly, VS Code uses the colors of only one. To choose, click the language at the bottom right (such as **NASM 32-bit**), then **Configure File Association for '.asm'**. `F5`, `F6` and the lightbulb work with both. Help on hover, `Ctrl+click` and the outline need **NASM 32-bit**.
 - If `F5` and `F6` do nothing while the cursor is in the terminal, check your `terminal.integrated.commandsToSkipShell` setting. If you have your own list, add `asm.debug` and `asm.run` to it.
 
 ## Help

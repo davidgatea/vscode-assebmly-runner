@@ -15,6 +15,9 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 | File                  | What it does                                                       |
 | --------------------- | ------------------------------------------------------------------ |
 | `src/extension.ts`    | The commands, the terminal and everything else in VS Code          |
+| `src/tools.ts`        | Finds the tools, or asks the user how to get them                  |
+| `src/setup.ts`        | Downloads and unzips the tools                                     |
+| `src/settings.ts`     | Reads the settings, also by their old names                        |
 | `src/build.ts`        | Builds a program with NASM and ALINK                               |
 | `src/modules.ts`      | Finds the other files that a program needs                         |
 | `src/messages.ts`     | Turns the output of NASM and ALINK into errors with a line         |
@@ -24,18 +27,19 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 | `src/listing.ts`      | Finds the source line of an address in the program                 |
 | `src/crashes.ts`      | Says why a program crashed                                         |
 | `src/shell.ts`        | Lets the terminal ask about a crash                                |
-| `src/language.ts`     | Help on hover and `Ctrl+click`                                     |
+| `src/language.ts`     | Help on hover, `Ctrl+click` and the outline                        |
 | `src/help.ts`         | The help for registers, sizes, directives and numbers              |
 | `src/instructions.ts` | The help for instructions                                          |
 | `src/functions.ts`    | The help for C functions                                           |
-| `src/symbols.ts`      | Finds the line that defines a name                                 |
+| `src/symbols.ts`      | Finds the lines that define names                                  |
 | `src/words.ts`        | Splits a line of code into words and numbers                       |
 | `src/msvcrt.ts`       | The C functions that a program can import                          |
 | `src/processes.ts`    | Starts and stops programs and OllyDbg, and reads the crash reports |
-| `src/template.ts`     | The program that `F7` inserts                                      |
+| `src/template.ts`     | The program that `F7` inserts, and the example                     |
 | `syntaxes/`           | The colors, the brackets and the sign for comments                 |
+| `walkthrough/`        | The texts of the page that helps to start                          |
 
-Only `extension.ts`, `problems.ts` and `language.ts` use the VS Code API, so the rest can be tested without VS Code.
+Only `extension.ts`, `tools.ts`, `settings.ts`, `problems.ts` and `language.ts` use the VS Code API, so the rest can be tested without VS Code.
 
 ## Tests
 

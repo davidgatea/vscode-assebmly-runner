@@ -1,17 +1,9 @@
-import { rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
-import {
-  alink,
-  build,
-  cleanToolsPath,
-  findTools,
-  missingTools,
-  nasm,
-  ollydbg,
-  outputFiles,
-  type BuildResult,
-} from './build';
+import { alink, build, nasm, ollydbg, outputFiles, type BuildResult } from './build';
 import { explainCrash, isCrash, type Program } from './crashes';
 import { lineOf } from './fixes';
 import { LanguageHelp } from './language';
@@ -19,16 +11,27 @@ import { sameName } from './modules';
 import { ProblemList } from './problems';
 import { openOllyDbg, powershell, readCrash, stopProgram, stopTree } from './processes';
 import { answerCrashes, shellScript } from './shell';
-import { template } from './template';
-
-const toolsUrl = 'https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip';
+import { debugConsole, keepsFile, type BuildFile } from './settings';
+import { example, template } from './template';
+import { Tools } from './tools';
 
 export function activate(context: vscode.ExtensionContext) {
-  new LanguageHelp(context);
-  const commands =
-    process.platform === 'win32'
-      ? new AssemblyRunner(context).commands
-      : { 'asm.run': warn, 'asm.debug': warn, 'asm.stop': warn, 'asm.template': insertTemplate };
+  const tools = new Tools(context);
+  new LanguageHelp(context, tools);
+  const commands = {
+    'asm.template': insertTemplate,
+    'asm.new': () => openProgram(template),
+    'asm.example': () => openProgram(example),
+    ...(process.platform === 'win32'
+      ? new AssemblyRunner(context, tools).commands
+      : {
+          'asm.run': warn,
+          'asm.debug': warn,
+          'asm.stop': warn,
+          'asm.install': warn,
+          'asm.chooseTools': warn,
+        }),
+  };
   for (const [name, command] of Object.entries(commands)) {
     context.subscriptions.push(vscode.commands.registerCommand(name, command));
   }
@@ -43,7 +46,8 @@ class AssemblyRunner {
     'asm.run': () => this.once(() => this.run()),
     'asm.debug': () => this.once(() => this.debug()),
     'asm.stop': () => this.stop(),
-    'asm.template': insertTemplate,
+    'asm.install': () => this.once(() => this.tools.install()),
+    'asm.chooseTools': () => this.once(() => this.chooseTools()),
   };
 
   private readonly problems: ProblemList;
@@ -58,7 +62,10 @@ class AssemblyRunner {
   private debugger?: { pid?: number; closed: Promise<void> };
   private busy = false;
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly tools: Tools,
+  ) {
     // Remembered, so that Stop still works after VS Code reloads.
     this.programs = new Set(context.workspaceState.get<string[]>('programs'));
     this.problems = new ProblemList(context);
@@ -139,9 +146,7 @@ class AssemblyRunner {
   }
 
   private async debug() {
-    const built = await this.build([nasm, alink, ollydbg], (settings) =>
-      settings.get('asm.showTerminalInDebugMode', true),
-    );
+    const built = await this.build([nasm, alink, ollydbg], debugConsole);
     if (!built) {
       return;
     }
@@ -192,19 +197,10 @@ class AssemblyRunner {
   /** Saves and builds the open file. Returns undefined if there is nothing to start. */
   private async build(
     needed: string[],
-    hasConsole: (settings: vscode.WorkspaceConfiguration) => boolean,
+    hasConsole: (document: vscode.TextDocument) => boolean,
   ): Promise<{ sources: string[]; exe: string; root: string; program: Program } | undefined> {
-    const document = vscode.window.activeTextEditor?.document;
-    if (document?.uri.scheme !== 'file') {
-      void vscode.window.showInformationMessage(
-        document ? 'Save the file first, for example as main.asm.' : 'Open an assembly file first.',
-      );
-      return undefined;
-    }
-    if (document.isDirty && !(await document.save())) {
-      return undefined;
-    }
-    const root = await this.toolsPath(document.uri, needed);
+    const document = await savedDocument();
+    const root = document && (await this.tools.get(document.uri, needed));
     if (!root) {
       return undefined;
     }
@@ -213,9 +209,8 @@ class AssemblyRunner {
     this.programs.add(exe);
     await this.context.workspaceState.update('programs', [...this.programs]);
     await this.stop();
-    const settings = vscode.workspace.getConfiguration(undefined, document);
     try {
-      const consoleWindow = hasConsole(settings);
+      const consoleWindow = hasConsole(document);
       const saveOthers = () => saveFolder(dirname(document.fileName));
       const result = await build(document.fileName, root, { consoleWindow, saveOthers });
       this.report(result);
@@ -245,71 +240,26 @@ class AssemblyRunner {
     void vscode.window.showErrorMessage(`${basename(file)}:${line}: ${message}${more}`);
   }
 
-  /** Finds the folder with the assembly tools, and asks for it if it is not set or not right. */
-  private async toolsPath(file: vscode.Uri, needed: string[]): Promise<string | undefined> {
-    // The tools can come with a portable VS Code inside their folder.
-    const portable = join(__dirname, '../../../../../..');
-    if (missingTools(portable, needed).length === 0) {
-      return portable;
-    }
-    const settings = vscode.workspace.getConfiguration(undefined, file);
-    const saved = cleanToolsPath(settings.get('asm.executablePath', ''));
-    if (saved && missingTools(saved, needed).length === 0) {
-      return saved;
-    }
-    const missing = (folder: string) =>
-      `Not found in ${folder}: ${missingTools(folder, needed).join(', ')}`;
-    const download = {
-      label: '$(cloud-download) Download the tools',
-      detail: 'Opens ASM_tools.zip in your browser. Unzip it, then choose its folder here.',
-    };
-    const choose = {
-      label: '$(folder-opened) Choose the tools folder...',
-      detail: 'The folder that contains the nasm and ollydbg folders, such as C:\\asm_tools.',
-    };
-    let title = saved ? missing(saved) : 'Assembly Runner needs NASM, ALINK and OllyDbg';
-    for (;;) {
-      const answer = await vscode.window.showQuickPick([download, choose], {
-        title,
-        // The user goes to the browser and comes back.
-        ignoreFocusOut: true,
-      });
-      if (!answer) {
-        return undefined;
-      }
-      if (answer === download) {
-        await vscode.env.openExternal(vscode.Uri.parse(toolsUrl));
-        title = 'When the download is unzipped, choose its folder';
-        continue;
-      }
-      const picked = await vscode.window.showOpenDialog({
-        title: 'Choose the folder that contains nasm and ollydbg',
-        openLabel: 'Use This Folder',
-        canSelectFiles: false,
-        canSelectFolders: true,
-      });
-      if (picked) {
-        const path = findTools(picked[0].fsPath, needed);
-        if (path) {
-          await settings.update('asm.executablePath', path, vscode.ConfigurationTarget.Global);
-          return path;
-        }
-        title = missing(picked[0].fsPath);
-      }
+  private async chooseTools() {
+    const chosen = await this.tools.choose();
+    if (chosen?.problem) {
+      void vscode.window.showErrorMessage(chosen.problem);
+    } else if (chosen?.path) {
+      const used = this.tools.find(vscode.window.activeTextEditor?.document.uri) ?? chosen.path;
+      void vscode.window.showInformationMessage(
+        sameName(used, chosen.path)
+          ? `The tools in ${used} are used now.`
+          : `The folder is saved, but this window has its own setting: the tools in ${used}.`,
+      );
     }
   }
 
   /** Deletes the build files of these sources, if the settings say so. */
-  private async deleteFiles(sources: string[], kinds: ('lst' | 'obj' | 'exe')[]) {
-    const names = {
-      lst: 'asm.deleteLstFileAfterRun',
-      obj: 'asm.deleteObjFileAfterRun',
-      exe: 'asm.deleteExeFileAfterRun',
-    };
+  private async deleteFiles(sources: string[], kinds: BuildFile[]) {
     for (const source of sources) {
-      const settings = vscode.workspace.getConfiguration(undefined, vscode.Uri.file(source));
       const files = outputFiles(source);
-      for (const kind of kinds.filter((name) => settings.get(names[name], true))) {
+      const uri = vscode.Uri.file(source);
+      for (const kind of kinds.filter((name) => !keepsFile(name, uri))) {
         try {
           await rm(files[kind], { force: true, maxRetries: 10, retryDelay: 100 });
         } catch (error) {
@@ -335,10 +285,103 @@ function quote(text: string): string {
   return `'${text.replace(/['‘’‚‛]/g, '$&$&')}'`;
 }
 
+/** The file in the editor, saved. For a new one, the user chooses the place. */
+async function savedDocument(): Promise<vscode.TextDocument | undefined> {
+  const editor = vscode.window.activeTextEditor;
+  if (editor?.document.isUntitled) {
+    return saveNew(editor);
+  }
+  if (editor?.document.uri.scheme !== 'file') {
+    void vscode.window.showInformationMessage(
+      editor ? 'Save the file on this computer first.' : 'Open an assembly file first.',
+    );
+    return undefined;
+  }
+  const { document } = editor;
+  return !document.isDirty || (await document.save()) ? document : undefined;
+}
+
+/** Saves a new file and shows it. The text goes through the editor, so nothing is lost on the way. */
+async function saveNew({ document, selection, viewColumn }: vscode.TextEditor) {
+  const { fsPath } = document.uri;
+  // `code main.asm` opens a new file that has a place already.
+  const uri =
+    isAbsolute(fsPath) && !existsSync(fsPath) ? vscode.Uri.file(fsPath) : await askWhere();
+  if (!uri) {
+    return undefined;
+  }
+  if (!existsSync(uri.fsPath)) {
+    await writeFile(uri.fsPath, '', { flag: 'wx' });
+  }
+  const saved = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(saved, { viewColumn, preview: false });
+  const text = document.getText();
+  await editor.edit((edit) => edit.replace(wholeOf(saved), text));
+  editor.selection = selection;
+  if (!(await saved.save())) {
+    return undefined;
+  }
+  await closeNew(document, text);
+  return saved;
+}
+
+/** Closes a new file whose text is saved, unless the user has typed in it since. */
+async function closeNew(document: vscode.TextDocument, text: string) {
+  if (document.getText() !== text) {
+    return;
+  }
+  // VS Code does not ask about an empty one.
+  const change = new vscode.WorkspaceEdit();
+  change.delete(document.uri, wholeOf(document));
+  await vscode.workspace.applyEdit(change);
+  const uri = document.uri.toString();
+  const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+  await vscode.window.tabGroups.close(
+    tabs.filter(
+      ({ input }) => input instanceof vscode.TabInputText && input.uri.toString() === uri,
+    ),
+  );
+}
+
+async function askWhere(): Promise<vscode.Uri | undefined> {
+  const folder = vscode.workspace.workspaceFolders?.[0].uri.fsPath ?? homedir();
+  // A program in C can have the same name, and its .exe would be replaced.
+  const isTaken = (name: string) =>
+    [name, ...Object.values(outputFiles(name))].some((file) => existsSync(join(folder, file)));
+  let name = 'main.asm';
+  for (let i = 2; isTaken(name); i++) {
+    name = `main${i}.asm`;
+  }
+  return vscode.window.showSaveDialog({
+    title: 'Save the program before it runs',
+    defaultUri: vscode.Uri.file(join(folder, name)),
+    filters: { Assembly: ['asm', 'nasm'] },
+  });
+}
+
+function wholeOf(document: vscode.TextDocument): vscode.Range {
+  return document.validateRange(new vscode.Range(0, 0, document.lineCount, 0));
+}
+
+/** Opens a new file with a program in it. */
+async function openProgram(content: string) {
+  const document = await vscode.workspace.openTextDocument({ language: 'nasm32', content });
+  goToStart(await vscode.window.showTextDocument(document, { preview: false }));
+}
+
+/** Puts the cursor on the line after `start:`. */
+function goToStart(editor: vscode.TextEditor) {
+  const { document } = editor;
+  const line = document.getText().split(/\r?\n/).indexOf('start:') + 1;
+  const { end } = document.lineAt(line).range;
+  editor.selection = new vscode.Selection(end, end);
+  editor.revealRange(editor.selection);
+}
+
 async function insertTemplate() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
-    void vscode.window.showInformationMessage('Open a file first.');
+    await openProgram(template);
     return;
   }
   const { document } = editor;
@@ -352,13 +395,10 @@ async function insertTemplate() {
       return;
     }
   }
-  const everything = document.validateRange(new vscode.Range(0, 0, document.lineCount, 0));
-  await editor.edit((edit) => edit.replace(everything, template));
+  await editor.edit((edit) => edit.replace(wholeOf(document), template));
+  goToStart(editor);
   if (document.isUntitled) {
     // It has no name yet that says what it is.
     await vscode.languages.setTextDocumentLanguage(document, 'nasm32');
-    void vscode.window.showInformationMessage(
-      'To run it, save the file with a name like main.asm.',
-    );
   }
 }

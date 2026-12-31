@@ -15,6 +15,7 @@ import { build, cleanToolsPath, findTools, missingTools, outputFiles } from '../
 import { explainCrash, isCrash } from '../../crashes';
 import { insertions } from '../../fixes';
 import { powershell, readCrash, run } from '../../processes';
+import { example } from '../../template';
 
 describe('outputFiles', () => {
   it('replaces only the last extension, whatever its length', () => {
@@ -197,9 +198,7 @@ const hello = program('  push dword 42\n  push dword text\n  call [printf]\n  ad
     assert.match(result.problems[0].message, /rename/i);
   });
 
-  it('builds the example from the README, which reads a number', async () => {
-    const readme = readFileSync(join(__dirname, '../../../README.md'), 'utf8');
-    const example = /```nasm\r?\n([^]*?)```/.exec(readme)?.[1] ?? '';
+  it('builds the example program, which reads a number', async () => {
     const source = write('main.asm', example);
     const result = await build(source, tools, { consoleWindow: true });
     assert.deepEqual(result.problems, []);

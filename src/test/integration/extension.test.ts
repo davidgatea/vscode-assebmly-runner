@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, dirname, join } from 'node:path';
 import * as vscode from 'vscode';
+import { toolsZip } from '../../setup';
 
 const folder = vscode.workspace.workspaceFolders?.[0].uri.fsPath ?? '';
 
@@ -90,6 +94,175 @@ describe('Assembly Runner', () => {
       assert.equal(document.lineAt(0).text, 'bits 32', name);
       await document.save();
     }
+  });
+
+  it('opens a new program, also when no file is open', async () => {
+    for (const command of ['asm.new', 'asm.template']) {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand(command);
+      const editor = vscode.window.activeTextEditor;
+      assert.equal(editor?.document.languageId, 'nasm32', command);
+      assert.match(editor?.document.getText() ?? '', /global start/);
+      // The cursor is where the program goes.
+      const line = editor?.selection.active.line ?? 0;
+      assert.equal(editor?.document.lineAt(line - 1).text, 'start:');
+      assert.equal(editor?.selection.active.character, 1, 'it is not in line with the code');
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
+  });
+
+  it('asks where to save a new program, and then runs it', async () => {
+    const names: (string | undefined)[] = [];
+    const answers = [undefined, vscode.Uri.file(join(folder, 'example.asm'))];
+    const restore = replace(vscode.window, {
+      showSaveDialog: (options: vscode.SaveDialogOptions) => {
+        names.push(options.defaultUri?.fsPath);
+        return Promise.resolve(answers.shift());
+      },
+    });
+    writeFileSync(join(folder, 'main.asm'), '');
+    try {
+      await vscode.commands.executeCommand('asm.example');
+      await vscode.commands.executeCommand('asm.run');
+      assert.equal(vscode.window.activeTextEditor?.document.isUntitled, true);
+      await vscode.commands.executeCommand('asm.run');
+    } finally {
+      restore();
+      rmSync(join(folder, 'main.asm'));
+    }
+    assert.equal(names[0]?.toLowerCase(), join(folder, 'main2.asm').toLowerCase());
+    const document = vscode.window.activeTextEditor?.document;
+    assert.equal(basename(document?.fileName ?? ''), 'example.asm');
+    assert.deepEqual(problemsOf('example.asm'), []);
+    assert.ok(existsSync(join(folder, 'example.exe')));
+    const tabs = vscode.window.tabGroups.all.flatMap((group) => group.tabs);
+    assert.equal(tabs.length, 1);
+    assert.equal(tabs[0].isPreview, false, 'the next file replaces it');
+  });
+
+  describe('saving a new program', () => {
+    const text = '; Școală\n' + program('  nop');
+    let restore: (() => void) | undefined;
+    let answers: string[];
+    /** What the user does while the dialog is open. */
+    let meanwhile: () => Promise<unknown>;
+
+    beforeEach(() => {
+      answers = [];
+      meanwhile = () => Promise.resolve();
+      restore = replace(vscode.window, {
+        showSaveDialog: async (options: vscode.SaveDialogOptions) => {
+          await meanwhile();
+          return answers.length > 0
+            ? vscode.Uri.file(join(folder, answers.shift() ?? ''))
+            : options.defaultUri;
+        },
+      });
+    });
+    afterEach(async () => {
+      restore?.();
+      while (vscode.workspace.textDocuments.some((document) => document.isDirty)) {
+        const [dirty] = vscode.workspace.textDocuments.filter((document) => document.isDirty);
+        await vscode.window.showTextDocument(dirty);
+        await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+      }
+    });
+
+    const newProgram = async (content = text) => {
+      const document = await vscode.workspace.openTextDocument({ language: 'nasm32', content });
+      return vscode.window.showTextDocument(document);
+    };
+    const tabNames = () =>
+      vscode.window.tabGroups.all.flatMap((group) => group.tabs).map((tab) => tab.label);
+
+    it('leaves another file alone that the user opened meanwhile', async () => {
+      writeFileSync(join(folder, 'notes.txt'), 'old');
+      await newProgram();
+      answers = ['saved1.asm'];
+      meanwhile = async () => {
+        const uri = vscode.Uri.file(join(folder, 'notes.txt'));
+        const notes = await vscode.window.showTextDocument(uri, { preview: false });
+        await notes.edit((edit) => edit.insert(new vscode.Position(0, 0), 'not saved '));
+      };
+      await vscode.commands.executeCommand('asm.run');
+      const notes = vscode.workspace.textDocuments.find(({ fileName }) =>
+        fileName.endsWith('notes.txt'),
+      );
+      assert.equal(notes?.getText(), 'not saved old');
+      assert.deepEqual(tabNames().sort(), ['notes.txt', 'saved1.asm']);
+      assert.ok(existsSync(join(folder, 'saved1.exe')));
+    });
+
+    it('replaces a file that is open with changes, and one can undo it', async () => {
+      const { document } = await open('saved2.asm', 'old');
+      const editor = await vscode.window.showTextDocument(document, { preview: false });
+      await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), 'not saved '));
+      await newProgram();
+      answers = ['saved2.asm'];
+      await vscode.commands.executeCommand('asm.run');
+      assert.deepEqual(tabNames(), ['saved2.asm']);
+      assert.equal(document.getText().replaceAll('\r\n', '\n'), text);
+      assert.equal(document.isDirty, false);
+      assert.ok(existsSync(join(folder, 'saved2.exe')));
+      await vscode.window.showTextDocument(document);
+      await vscode.commands.executeCommand('undo');
+      assert.equal(document.getText(), 'not saved old');
+    });
+
+    it('keeps the letters when the files have another encoding', async () => {
+      const settings = vscode.workspace.getConfiguration('files');
+      await settings.update('encoding', 'windows1250', vscode.ConfigurationTarget.Global);
+      try {
+        await newProgram('; Ţară\n' + program('  nop'));
+        answers = ['saved3.asm'];
+        await vscode.commands.executeCommand('asm.run');
+        assert.equal(vscode.window.activeTextEditor?.document.lineAt(0).text, '; Ţară');
+      } finally {
+        await settings.update('encoding', undefined, vscode.ConfigurationTarget.Global);
+      }
+    });
+
+    it('suggests a name whose program does not exist yet', async () => {
+      const names = ['main.exe', 'main2.obj', 'main3.asm'];
+      names.forEach((name) => writeFileSync(join(folder, name), 'mine'));
+      await newProgram();
+      await vscode.commands.executeCommand('asm.run');
+      assert.deepEqual(tabNames(), ['main4.asm']);
+      for (const name of names) {
+        assert.equal(readFileSync(join(folder, name), 'utf8'), 'mine');
+        rmSync(join(folder, name));
+      }
+    });
+
+    it('does not ask when the new file has a name already', async () => {
+      const uri = vscode.Uri.file(join(folder, 'lab7.asm')).with({ scheme: 'untitled' });
+      const editor = await vscode.window.showTextDocument(uri);
+      await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), text));
+      meanwhile = () => Promise.reject(new Error('it asked'));
+      await vscode.commands.executeCommand('asm.run');
+      assert.ok(existsSync(join(folder, 'lab7.exe')));
+      assert.deepEqual(tabNames(), ['lab7.asm']);
+      assert.equal(vscode.window.activeTextEditor?.document.isUntitled, false);
+    });
+  });
+
+  it('lists the names of a file in the outline', async () => {
+    writeFileSync(join(folder, 'macros.inc'), '%macro AGAIN 0\n  loop .next\n%endmacro\n');
+    const { document } = await open(
+      'outline.asm',
+      `%include "macros.inc"\n${program('.next:\n  AGAIN\n.last:\n  ret\nhalf:\n  ret')}`,
+    );
+    const items = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+      'vscode.executeDocumentSymbolProvider',
+      document.uri,
+    );
+    assert.deepEqual(
+      items.map(({ name, children }) => [name, children.map((child) => child.name)]),
+      [
+        ['start', ['.next', '.last']],
+        ['half', []],
+      ],
+    );
   });
 
   it('knows that a new file with the template is assembly', async () => {
@@ -310,6 +483,52 @@ describe('Assembly Runner', () => {
     }
   });
 
+  it('follows the new settings, and the old ones when those are not set', async () => {
+    const settings = vscode.workspace.getConfiguration('asm');
+    const set = (name: string, value: unknown) =>
+      settings.update(name, value, vscode.ConfigurationTarget.Global);
+    await open('kept.asm', waiting);
+    const debug = async () => {
+      await vscode.commands.executeCommand('asm.debug');
+      const console = hasConsole(join(folder, 'kept.exe'));
+      await vscode.commands.executeCommand('asm.stop');
+      return console;
+    };
+    try {
+      await set('showTerminalInDebugMode', false);
+      assert.equal(await debug(), false);
+      await set('debugConsole', true);
+      assert.equal(await debug(), true);
+      await set('keepFiles', ['exe', 'obj']);
+      await debug();
+      for (const [name, kept] of Object.entries({ exe: true, obj: true, lst: false })) {
+        assert.equal(existsSync(join(folder, `kept.${name}`)), kept, name);
+      }
+    } finally {
+      for (const name of ['showTerminalInDebugMode', 'debugConsole', 'keepFiles']) {
+        await set(name, undefined);
+      }
+    }
+  });
+
+  it('works when a setting has a wrong kind of value', async () => {
+    const settings = vscode.workspace.getConfiguration('asm');
+    const wrong = { toolsFolder: 5, keepFiles: true, debugConsole: 'no' };
+    try {
+      for (const [name, value] of Object.entries(wrong)) {
+        await settings.update(name, value, vscode.ConfigurationTarget.Global);
+      }
+      await open('odd.asm', program('  nop'));
+      await vscode.commands.executeCommand('asm.run');
+      assert.ok(existsSync(join(folder, 'odd.exe')));
+      assert.equal(existsSync(join(folder, 'odd.obj')), false);
+    } finally {
+      for (const name of Object.keys(wrong)) {
+        await settings.update(name, undefined, vscode.ConfigurationTarget.Global);
+      }
+    }
+  });
+
   it('asks for the tools folder when it is wrong, and builds nothing on Escape', async () => {
     const settings = vscode.workspace.getConfiguration('asm');
     const tools = settings.get('executablePath');
@@ -328,39 +547,128 @@ describe('Assembly Runner', () => {
     }
   });
 
-  it('helps to download the tools and to choose their folder', async () => {
+  describe('without the tools', () => {
+    /** Where VS Code lets the extension keep its files. */
+    const storage = join(
+      dirname(process.env.ASM_TEST_SETTINGS ?? ''),
+      'globalStorage',
+      'gateadavid.asmollydbg',
+    );
     const settings = () => vscode.workspace.getConfiguration('asm');
     const tools = settings().get<string>('executablePath', '');
-    const asked: string[] = [];
-    const answers = ['Download', 'Choose', 'Choose'];
-    const folders = [folder, join(tools, 'nasm')];
-    const opened: string[] = [];
-    const restore = replace(vscode.window, {
-      showQuickPick: (items: { label: string }[], options: { title: string }) => {
-        asked.push(options.title);
-        const answer = answers.shift() ?? 'nothing';
-        return Promise.resolve(items.find((item) => item.label.includes(answer)));
-      },
-      showOpenDialog: () => Promise.resolve([vscode.Uri.file(folders.shift() ?? '')]),
+    let server: Server;
+    let restore: (() => void)[];
+    /** The titles of the menu, and what to choose from it. */
+    let asked: string[];
+    let answers: string[];
+    let messages: string[];
+
+    before(async () => {
+      const zip = join(folder, 'tools.zip');
+      const script = `
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::Open($env:TO, 'Create')
+        foreach ($name in 'nasm\\nasm.exe', 'nasm\\ALINK.EXE', 'ollydbg\\ollydbg.exe') {
+          [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$env:FROM\\$name", "asm_tools/$($name.Replace('\\', '/'))")
+        }
+        $zip.Dispose()`;
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', script], {
+        env: { ...process.env, FROM: tools, TO: zip },
+      });
+      const bytes = readFileSync(zip);
+      server = createServer((_, response) => response.end(bytes));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+      toolsZip.url = `http://127.0.0.1:${port}/tools.zip`;
+      toolsZip.hash = createHash('sha256').update(bytes).digest('hex');
     });
-    const restoreEnv = replace(vscode.env, {
-      openExternal: (uri: vscode.Uri) => Promise.resolve(opened.push(uri.toString()) > 0),
+
+    after(() => {
+      server.close();
+      server.closeAllConnections();
     });
-    await settings().update('executablePath', undefined, vscode.ConfigurationTarget.Global);
-    try {
+
+    beforeEach(async () => {
+      asked = [];
+      answers = [];
+      messages = [];
+      const say = (text: string) => Promise.resolve(void messages.push(text));
+      restore = [
+        replace(vscode.window, {
+          showQuickPick: (items: { label: string }[], options: { title: string }) => {
+            asked.push(options.title);
+            const answer = answers.shift() ?? 'nothing';
+            return Promise.resolve(items.find((item) => item.label.includes(answer)));
+          },
+          showInformationMessage: say,
+          showWarningMessage: say,
+        }),
+      ];
+      await settings().update('executablePath', undefined, vscode.ConfigurationTarget.Global);
+    });
+
+    afterEach(async () => {
+      restore.forEach((task) => task());
+      await settings().update('toolsFolder', undefined, vscode.ConfigurationTarget.Global);
+      await settings().update('executablePath', tools, vscode.ConfigurationTarget.Global);
+      rmSync(join(storage, 'asm_tools'), { recursive: true, force: true, maxRetries: 10 });
+    });
+
+    it('installs them with one click, and then runs the program', async () => {
+      answers = ['Install'];
+      await open('install.asm', program('  nop'));
+      await vscode.commands.executeCommand('asm.run');
+      assert.ok(existsSync(join(folder, 'install.exe')));
+      assert.deepEqual(readdirSync(storage), ['asm_tools']);
+      await vscode.commands.executeCommand('asm.run');
+      assert.equal(asked.length, 1, 'it asked again');
+      // The place of the tools is not a setting: settings can be shared between computers.
+      assert.equal(settings().get('toolsFolder'), '');
+    });
+
+    it('says why it cannot install them, and helps to do it by hand', async () => {
+      restore.push(replace(toolsZip, { url: 'http://127.0.0.1:1/tools.zip' }));
+      const opened: string[] = [];
+      const folders = [folder, join(tools, 'nasm')];
+      restore.push(
+        replace(vscode.window, {
+          showOpenDialog: () => Promise.resolve([vscode.Uri.file(folders.shift() ?? '')]),
+        }),
+        replace(vscode.env, {
+          openExternal: (uri: vscode.Uri) => Promise.resolve(opened.push(uri.toString()) > 0),
+        }),
+      );
+      answers = ['Install', 'browser', 'Choose', 'Choose'];
       await open('setup.asm', program('  nop'));
       await vscode.commands.executeCommand('asm.run');
-      assert.equal(opened.length, 1);
-      assert.match(opened[0], /ASM_tools\.zip$/);
-      assert.equal(asked.length, 3);
-      assert.match(asked[2], /nasm\.exe/, 'it did not say what is wrong with the first folder');
-      assert.equal(settings().get<string>('executablePath', '').toLowerCase(), tools.toLowerCase());
+      assert.equal(asked.length, 4);
+      assert.match(asked[1], /could not be installed: no connection to 127\.0\.0\.1/);
+      assert.match(opened[0], /tools\.zip$/);
+      assert.match(asked[3], /nasm\.exe/, 'it did not say what is wrong with the first folder');
+      assert.equal(settings().get<string>('toolsFolder', '').toLowerCase(), tools.toLowerCase());
       assert.ok(existsSync(join(folder, 'setup.exe')));
-    } finally {
-      restore();
-      restoreEnv();
-      await settings().update('executablePath', tools, vscode.ConfigurationTarget.Global);
-    }
+    });
+
+    it('installs them from the start page, and says so when they are there', async () => {
+      await vscode.commands.executeCommand('asm.install');
+      assert.ok(existsSync(join(storage, 'asm_tools', 'nasm', 'nasm.exe')));
+      assert.deepEqual(asked, []);
+      assert.match(messages[0], /ready/);
+      await vscode.commands.executeCommand('asm.install');
+      assert.match(messages[1], /already .*asm_tools/);
+    });
+
+    it('uses the installed ones when the folder in the settings is wrong, and says so', async () => {
+      await vscode.commands.executeCommand('asm.install');
+      await settings().update('toolsFolder', 'C:\\nowhere', vscode.ConfigurationTarget.Global);
+      messages = [];
+      await open('wrong.asm', program('  nop'));
+      await vscode.commands.executeCommand('asm.run');
+      await vscode.commands.executeCommand('asm.run');
+      assert.ok(existsSync(join(folder, 'wrong.exe')));
+      assert.equal(messages.length, 1);
+      assert.match(messages[0], /C:\\nowhere/);
+    });
   });
 
   it('runs a program in its own folder, so that it finds its files there', async () => {

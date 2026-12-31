@@ -12,21 +12,63 @@ export interface Label {
   comment: string[];
 }
 
+type Kind = 'label' | 'variable' | 'structure' | 'constant' | 'macro';
+
+/** A name in the outline of a file. */
+export interface Item {
+  name: string;
+  kind: Kind;
+  /** Counted from 1. */
+  line: number;
+  last: number;
+  /** The names that begin with a dot after it. */
+  children: Item[];
+}
+
 const name = '[a-z_.?@][\\w.$@?~#]*';
 const isMacro = new RegExp(
   `^\\s*%(?:i?x?define|i?assign|i?r?macro|i?defstr|i?deftok)\\s+(${name})`,
   'i',
 );
 const isConstant = new RegExp(`^\\s*(${name})\\s*(?::|\\s)\\s*equ\\b`, 'i');
-/** A structure, a label, or a variable. The names that begin with a dot after it belong to it. */
-const parents = [
-  new RegExp(`^\\s*struc\\s+(${name})`, 'i'),
-  new RegExp(`^\\s*(${name})\\s*:`, 'i'),
-  new RegExp(`^\\s*(${name})\\s+(?:d[bwdqt]|res[bwdqt]|times)\\b`, 'i'),
-];
+const isStructure = new RegExp(`^\\s*struc\\s+(${name})`, 'i');
+const isVariable = new RegExp(
+  `^\\s*(${name})\\s*(?::|\\s)\\s*(?:d[bwdqt]|res[bwdqt]|times)\\b`,
+  'i',
+);
+const isLabel = new RegExp(`^\\s*(${name})\\s*:`, 'i');
+const isSegment = /^\s*\[?\s*(?:segment|section)\b/i;
 
-function macrosIn(code: string): string[] {
+export function macrosIn(code: string): string[] {
   return code.split(/\r?\n/).flatMap((line) => isMacro.exec(line)?.[1] ?? []);
+}
+
+/** The name that a line defines. `macros` can be on a line alone without being a label. */
+function definedIn(line: string, macros: string[]): { name: string; kind: Kind } | undefined {
+  const patterns: [RegExp, Kind][] = [
+    [isMacro, /^\s*%i?r?macro\b/i.test(line) ? 'macro' : 'constant'],
+    [isConstant, 'constant'],
+    [isStructure, 'structure'],
+    [isVariable, 'variable'],
+    [isLabel, 'label'],
+  ];
+  for (const [pattern, kind] of patterns) {
+    const found = pattern.exec(line)?.[1];
+    if (found) {
+      return { name: found, kind };
+    }
+  }
+  const lone = loneLabel(line);
+  return lone && !macros.includes(lone) ? { name: lone, kind: 'label' } : undefined;
+}
+
+/** Whether the names that begin with a dot after this one belong to it. */
+function isParent(found: { name: string; kind: Kind } | undefined): boolean {
+  return (
+    found !== undefined &&
+    !found.name.startsWith('.') &&
+    ['label', 'variable', 'structure'].includes(found.kind)
+  );
 }
 
 /**
@@ -41,21 +83,8 @@ export function findLabel(
   macros = macrosIn(code),
 ): Label | undefined {
   const lines = code.split(/\r?\n/);
-  const labels = lines.map((line) => {
-    const lone = loneLabel(line);
-    return (
-      parents.map((pattern) => pattern.exec(line)?.[1]).find((found) => found) ??
-      (lone && !macros.includes(lone) ? lone : undefined)
-    );
-  });
-  const names = lines.map(
-    (line, index) => isMacro.exec(line)?.[1] ?? isConstant.exec(line)?.[1] ?? labels[index],
-  );
-  const isParent = (index: number) =>
-    names[index] !== undefined &&
-    names[index] === labels[index] &&
-    !isConstant.test(lines[index]) &&
-    !names[index]?.startsWith('.');
+  const found = lines.map((line) => definedIn(line, macros));
+  const names = found.map((item) => item?.name);
 
   let first = 0;
   let local = wanted;
@@ -65,14 +94,14 @@ export function findLabel(
     local = rest;
   } else if (wanted.startsWith('.')) {
     first = Math.min(from, lines.length);
-    while (first > 0 && !isParent(first - 1)) {
+    while (first > 0 && !isParent(found[first - 1])) {
       first--;
     }
   }
   let last = lines.length;
   if (local.startsWith('.')) {
     last = first;
-    while (last < lines.length && !isParent(last)) {
+    while (last < lines.length && !isParent(found[last])) {
       last++;
     }
   }
@@ -92,6 +121,71 @@ export function findLabel(
   };
 }
 
+/** Everything that a file defines, in the order of its lines. `macros` is as in `findLabel`. */
+export function outline(code: string, macros = macrosIn(code)): Item[] {
+  const lines = code.split(/\r?\n/);
+  const items: Item[] = [];
+  /** The names that go on until the next one, such as a label and the code after it. */
+  let open: Item[] = [];
+  let macro: Item | undefined;
+  const close = (end: number) => {
+    let last = end;
+    while (last > 0 && /^\s*(;.*)?$/.test(lines[last - 1])) {
+      last--;
+    }
+    open.forEach((item) => (item.last = last));
+    open = [];
+  };
+  lines.forEach((text, index) => {
+    const found = definedIn(text, macros);
+    const [parent] = open;
+    if (isSegment.test(text)) {
+      close(index);
+    } else if (/^\s*endstruc\b/i.test(text)) {
+      close(index + 1);
+    } else if (macro && /^\s*%endm(acro)?\b/i.test(text)) {
+      macro.last = index + 1;
+      macro = undefined;
+    }
+    if (!found) {
+      return;
+    }
+    const item: Item = { ...found, line: index + 1, last: index + 1, children: [] };
+    if (found.name.startsWith('.') && parent) {
+      parent.children.push(item);
+      return;
+    }
+    if (isParent(found)) {
+      close(index);
+      open = [item];
+    }
+    if (found.kind === 'macro') {
+      macro = item;
+    }
+    items.push(item);
+  });
+  close(lines.length);
+  return items;
+}
+
+/** A file and all the files that it includes. `read` gets the path of an `%include` line. */
+export async function withIncludes(
+  source: Source,
+  read: (path: string) => Promise<Source | undefined>,
+): Promise<Source[]> {
+  const included = [source];
+  // The list grows while the include files are read.
+  for (const { code } of included) {
+    for (const [, , path] of code.matchAll(/^[ \t]*%include[ \t]+(["'`])(.+?)\1/gim)) {
+      const next = await read(path);
+      if (next && !included.some(({ file }) => sameName(file, next.file))) {
+        included.push(next);
+      }
+    }
+  }
+  return included;
+}
+
 /** Finds a name in a file, in the files that it includes, or in a file that shares it. */
 export async function findDefinition(
   wanted: string,
@@ -104,16 +198,7 @@ export async function findDefinition(
     others: () => Promise<Source[]>;
   },
 ): Promise<(Label & { file: string }) | undefined> {
-  const included = [source];
-  // The list grows while the include files are read.
-  for (const { code } of included) {
-    for (const [, , path] of code.matchAll(/^[ \t]*%include[ \t]+(["'`])(.+?)\1/gim)) {
-      const next = await files.include(path);
-      if (next && !included.some(({ file }) => sameName(file, next.file))) {
-        included.push(next);
-      }
-    }
-  }
+  const included = await withIncludes(source, files.include);
   const macros = included.flatMap(({ code }) => macrosIn(code));
   for (const { file, code } of included) {
     // A local label belongs to a label in its own file.
