@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, stopProgram, stopTree, whenFree } from '../../processes';
+import { powershell, run, stopProgram, stopTree, whenFree } from '../../processes';
 
 const ping = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE');
 
@@ -147,6 +147,45 @@ describe('whenFree', () => {
     rmSync(exe);
     assert.equal(others.exitCode, null);
     assert.equal(other.child.exitCode, null);
+  });
+
+  it('stops a program that starts while it looks for it', async () => {
+    const exe = join(folder, 'late', 'program.exe');
+    mkdirSync(join(folder, 'late'));
+    copyFileSync(ping, exe);
+    // Like an antivirus program that looks at the file first: it is locked before the program runs.
+    const script = `
+      $file = [IO.File]::Open($env:LATE, 'Open', 'Read', 'Read')
+      'locked'
+      Start-Sleep 2
+      $start = New-Object Diagnostics.ProcessStartInfo $env:LATE, '-n 60 127.0.0.1'
+      $start.UseShellExecute = $false
+      $program = [Diagnostics.Process]::Start($start)
+      $file.Close()
+      $program.WaitForExit()
+      'exit code ' + $program.ExitCode`;
+    const env = { ...process.env, LATE: exe };
+    const starter = spawn(powershell, ['-NoProfile', '-Command', script], { env });
+    started.push(starter);
+    const closed = once(starter, 'close');
+    let output = '';
+    starter.stdout.on('data', (data) => (output += String(data)));
+    await once(starter.stdout, 'data');
+    await stopProgram(exe);
+    rmSync(exe);
+    await closed;
+    assert.match(output, /exit code -1/);
+  });
+
+  it('does not wait long for a file that nobody can write', async () => {
+    const exe = join(folder, 'read-only.exe');
+    copyFileSync(ping, exe);
+    chmodSync(exe, 0o444);
+    const start = Date.now();
+    await stopProgram(exe);
+    const time = Date.now() - start;
+    chmodSync(exe, 0o666);
+    assert.ok(time < 4000, `it waited ${time} ms`);
   });
 
   it('does nothing when the program is not running or does not exist', async () => {

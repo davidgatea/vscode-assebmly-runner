@@ -9,6 +9,7 @@ const unexplained = 'The program crashed.';
  * it always does. An exit code is an [int], so a [long] is one that was explained before.
  *
  * `Debug-Program` starts a program that waits for a debugger, and tells the extension its process id.
+ * Before that it sends a 0, because an antivirus program can hold up the start for many seconds.
  * If it cannot start it, for example because PowerShell is restricted on this computer, it closes the
  * terminal, so that the extension knows at once.
  *
@@ -32,6 +33,9 @@ function Debug-Program($path) {
   $folder = (Get-Location).ProviderPath
   $file = Join-Path $folder $path
   if (-not (Test-Path -LiteralPath $file)) { return }
+  $answer = ''
+  try { $answer = Send-ToExtension 'debug 0' } catch { }
+  if ($answer -eq 'no') { return }
   Write-Host 'The program is open in OllyDbg. Type its input here.' -ForegroundColor DarkGray
   try {
     $start = New-Object Diagnostics.ProcessStartInfo $file
@@ -66,7 +70,7 @@ function prompt {
 /**
  * Waits for the terminal. When it asks about an exit code, the answer is the text to show; an empty
  * text means that it was not a crash. When it says that a program waits for the debugger, `debug`
- * gets the process id and returns whether that program is still wanted.
+ * gets the process id, or 0 before the program starts, and returns whether it is still wanted.
  */
 export function listenToShell(
   explain: (code: number) => Promise<string>,

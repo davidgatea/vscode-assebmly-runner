@@ -842,6 +842,25 @@ segment code`,
     first.dispose();
   });
 
+  it('keeps the terminal when Windows needs a long time to start the program', async () => {
+    await open('slow.asm', program('  nop'));
+    await vscode.commands.executeCommand('asm.run');
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const [terminal, ...others] = find();
+    assert.deepEqual(others, []);
+    // Like an antivirus program that looks at every new program first.
+    terminal.sendText(
+      "function New-Object($type) { if ($type -like '*StartInfo') { Start-Sleep 7 }; Microsoft.PowerShell.Utility\\New-Object $type @args }",
+    );
+    terminal.sendText("Set-Content slow.txt 'yes'");
+    await waitFor('the terminal', () => existsSync(join(folder, 'slow.txt')));
+    const start = Date.now();
+    await vscode.commands.executeCommand('asm.debug');
+    assert.ok(Date.now() - start > 7000, 'it was not slow');
+    assert.ok(findDebugged('slow.exe')[0].program, 'the program is not in the terminal');
+    assert.equal(find().length, 1);
+  });
+
   it('starts nothing when Stop is pressed while it builds', async () => {
     for (const command of ['asm.run', 'asm.debug']) {
       await open('stopped.asm', waiting);

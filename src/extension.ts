@@ -70,7 +70,10 @@ class AssemblyRunner {
     (code) => this.explain(code),
     (pid) => this.starting?.(pid) !== undefined,
   );
-  /** Ends the wait for a program that starts in the terminal, with its process id if it started. */
+  /**
+   * Ends the wait for a program that starts in the terminal, with its process id if it started. With
+   * 0 the terminal is about to start it.
+   */
   private starting?: (pid?: number) => true;
   /** The program that runs in the terminal, to explain it if it crashes. */
   private running?: Program & { exe: string; since: Date };
@@ -163,12 +166,22 @@ class AssemblyRunner {
     const wasOpen = this.isTerminalOpen();
     const subscriptions: vscode.Disposable[] = [];
     const pid = await new Promise<number | undefined>((resolve) => {
+      let timer: NodeJS.Timeout | undefined;
+      const wait = (time: number) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => resolve(undefined), time);
+      };
+      wait(wasOpen ? 5000 : 20_000);
       this.starting = (id) => {
-        resolve(id);
+        if (id === 0) {
+          // The terminal is not busy, but Windows can need a long time to start a new program.
+          wait(20_000);
+        } else {
+          resolve(id);
+        }
         return true;
       };
       const terminal = this.startInTerminal(exe, 'Debug-Program');
-      const timer = setTimeout(() => resolve(undefined), wasOpen ? 5000 : 20_000);
       subscriptions.push(
         { dispose: () => clearTimeout(timer) },
         vscode.window.onDidCloseTerminal((closed) => {

@@ -68,9 +68,18 @@ export async function stopTree(pid: number): Promise<void> {
  */
 export async function stopProgram(exe: string, patience = 0): Promise<void> {
   const end = Date.now() + patience;
-  while (await isRunning(exe)) {
+  // While an antivirus program looks at a new program, its file is locked but nothing runs yet. So
+  // one look is not enough. It ends, because nobody can stop a program of an administrator.
+  for (
+    let lock = await findLock(exe);
+    lock && Date.now() < end + 5000;
+    lock = await findLock(exe)
+  ) {
     if (Date.now() >= end) {
-      return forceStop(exe);
+      await forceStop(exe);
+      if (lock !== 'EBUSY') {
+        return;
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -162,12 +171,13 @@ export function openOllyDbg(
   return { pid: child.pid, closed };
 }
 
-/** Windows does not let anyone write to the .exe file of a running program. */
-async function isRunning(exe: string): Promise<boolean> {
+/** Why this file cannot be written: "EBUSY" if a program has it, something else if it is read-only. */
+async function findLock(exe: string): Promise<string | undefined> {
   try {
     await (await open(exe, 'r+')).close();
-    return false;
+    return undefined;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    const { code } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' ? undefined : code;
   }
 }

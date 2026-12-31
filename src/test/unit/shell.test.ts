@@ -110,9 +110,10 @@ Set-Location -LiteralPath $env:LAB; Debug-Program '.\\main.exe'; 'after'`;
     let asked = 0;
     const { pipe, close } = listenToShell(
       () => Promise.resolve(''),
-      () => {
-        asked++;
-        return false;
+      (pid) => {
+        // The 0 comes before the program starts.
+        asked += pid ? 1 : 0;
+        return pid === 0;
       },
     );
     if (before === 'close') {
@@ -136,6 +137,29 @@ Set-Location -LiteralPath $env:LAB; Debug-Program '.\\main.exe'; 'after'`;
     assert.deepEqual(await refuse('close'), { asked: 0, goesOn: true });
     // Stop deleted the program before the terminal came to it.
     assert.deepEqual(await refuse('', '.\\missing.exe'), { asked: 0, goesOn: true });
+  });
+
+  it('says that it is not busy before it starts the program', async () => {
+    const ids: number[] = [];
+    const { pipe, close } = listenToShell(
+      () => Promise.resolve(''),
+      (pid) => {
+        ids.push(pid);
+        return ids.length === 1;
+      },
+    );
+    const script = `Set-Location $env:SystemRoot
+      ${shellScript(pipe)}
+      Debug-Program .\\System32\\cmd.exe; 'after'`;
+    try {
+      const { stdout } = await run(powershell, ['-NoProfile', '-Command', script], tmpdir());
+      assert.match(stdout, /after\r?\n$/);
+      assert.equal(ids.length, 2);
+      assert.equal(ids[0], 0);
+      assert.ok(ids[1] > 0);
+    } finally {
+      close();
+    }
   });
 
   it('closes at once when it cannot start the program, so that nobody waits for it', async () => {
