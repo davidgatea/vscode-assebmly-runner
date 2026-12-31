@@ -1,6 +1,6 @@
 # Change Log
 
-### 0.6.0
+### 0.6.0 (2026-12-31)
 
 - The extension installs NASM, ALINK and OllyDbg itself. Press `F6` and choose **Install the tools**. You can still choose a folder that you have already.
 - A page that helps you start, with an example program. It opens when you install the extension. Later, find it with **Welcome: Open Walkthrough...** in the Command Palette.
@@ -11,7 +11,7 @@
 - The tools folder is not shared with your other computers through Settings Sync anymore, because it can be in another place there.
 - Files that come with the tools, such as `template.mac`, are now also found when the tools folder has letters such as `ș`, `ț` and `ă` in its path. Drives without short file names still have this problem.
 
-### 0.5.0
+### 0.5.0 (released with 0.6.0)
 
 - When a program crashes, the terminal says why, for example "Division by zero", and the line is underlined in the code.
 - Help on hover for instructions, registers, C functions, numbers, and your own variables and labels.
