@@ -3,38 +3,47 @@ import { rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
+import { canAttach } from './attach';
 import { alink, build, nasm, ollydbg, outputFiles, type BuildResult } from './build';
 import { explainCrash, isCrash, type Program } from './crashes';
 import { lineOf } from './fixes';
 import { LanguageHelp } from './language';
 import { sameName } from './modules';
 import { ProblemList } from './problems';
-import { openOllyDbg, powershell, readCrash, stopProgram, stopTree } from './processes';
-import { answerCrashes, shellScript } from './shell';
-import { debugConsole, keepsFile, type BuildFile } from './settings';
+import { openOllyDbg, powershell, readCrash, stopProgram, stopTree, whenFree } from './processes';
+import { listenToShell, shellScript } from './shell';
+import { debugConsole, debugInTerminal, keepsFile, type BuildFile } from './settings';
 import { example, template } from './template';
 import { Tools } from './tools';
+
+let runner: AssemblyRunner | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
   const tools = new Tools(context);
   new LanguageHelp(context, tools);
+  if (process.platform === 'win32') {
+    runner = new AssemblyRunner(context, tools);
+  }
   const commands = {
     'asm.template': insertTemplate,
     'asm.new': () => openProgram(template),
     'asm.example': () => openProgram(example),
-    ...(process.platform === 'win32'
-      ? new AssemblyRunner(context, tools).commands
-      : {
-          'asm.run': warn,
-          'asm.debug': warn,
-          'asm.stop': warn,
-          'asm.install': warn,
-          'asm.chooseTools': warn,
-        }),
+    ...(runner?.commands ?? {
+      'asm.run': warn,
+      'asm.debug': warn,
+      'asm.stop': warn,
+      'asm.install': warn,
+      'asm.chooseTools': warn,
+    }),
   };
   for (const [name, command] of Object.entries(commands)) {
     context.subscriptions.push(vscode.commands.registerCommand(name, command));
   }
+}
+
+/** VS Code waits for this for a few seconds. */
+export function deactivate(): Promise<void> | undefined {
+  return runner?.end();
 }
 
 function warn() {
@@ -45,7 +54,11 @@ class AssemblyRunner {
   readonly commands = {
     'asm.run': () => this.once(() => this.run()),
     'asm.debug': () => this.once(() => this.debug()),
-    'asm.stop': () => this.stop(),
+    'asm.stop': () => {
+      this.stops++;
+      this.starting?.();
+      return this.stop();
+    },
     'asm.install': () => this.once(() => this.tools.install()),
     'asm.chooseTools': () => this.once(() => this.chooseTools()),
   };
@@ -53,14 +66,24 @@ class AssemblyRunner {
   private readonly problems: ProblemList;
   private readonly output = vscode.window.createOutputChannel('Assembly Runner');
   private terminal?: vscode.Terminal;
-  private readonly crashes = answerCrashes((code) => this.explain(code));
+  private readonly shell = listenToShell(
+    (code) => this.explain(code),
+    (pid) => this.starting?.(pid) !== undefined,
+  );
+  /**
+   * Ends the wait for a program that starts in the terminal, with its process id if it started. With
+   * 0 the terminal is about to start it.
+   */
+  private starting?: (pid?: number) => true;
   /** The program that runs in the terminal, to explain it if it crashes. */
   private running?: Program & { exe: string; since: Date };
   /** Every .exe file that was started. One can still be starting when Stop looks for it. */
   private readonly programs: Set<string>;
   /** The open OllyDbg. `closed` is done when it is gone and its files are deleted. */
-  private debugger?: { pid?: number; closed: Promise<void> };
+  private debugger?: { pid?: number; inTerminal: boolean; closed: Promise<void> };
   private busy = false;
+  /** How many times the user pressed Stop, to see if it happens while a program starts. */
+  private stops = 0;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -71,7 +94,7 @@ class AssemblyRunner {
     this.problems = new ProblemList(context);
     context.subscriptions.push(
       this.output,
-      { dispose: () => this.crashes.close() },
+      { dispose: () => this.shell.close() },
       vscode.window.onDidChangeActiveTerminal(() => this.updateOwnTerminal()),
       vscode.window.onDidChangeActiveTextEditor(() => this.updateOwnTerminal()),
     );
@@ -86,14 +109,23 @@ class AssemblyRunner {
   }
 
   private async run() {
-    const built = await this.build([nasm, alink], () => true);
+    const { stops } = this;
+    const built = await this.build([nasm, alink], () => ({ consoleWindow: true }));
     if (!built) {
       return;
     }
     const { sources, exe, program } = built;
     await this.deleteFiles(sources, ['lst', 'obj']);
+    if (this.stops !== stops) {
+      return;
+    }
+    this.running = { ...program, exe, since: new Date() };
+    this.startInTerminal(exe, '&');
+  }
 
-    if (this.terminal && !this.terminal.exitStatus) {
+  /** Starts a program in the terminal. The command comes before its name. */
+  private startInTerminal(exe: string, command: string): vscode.Terminal {
+    if (this.terminal && this.isTerminalOpen()) {
       // Escape clears what is typed on the line, so that it does not run.
       this.terminal.sendText('\u001b', false);
       this.terminal.sendText('cls');
@@ -102,17 +134,74 @@ class AssemblyRunner {
       this.terminal = vscode.window.createTerminal({
         name: 'Assembly',
         shellPath: powershell,
-        shellArgs: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', shellScript(this.crashes.pipe)],
+        shellArgs: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', shellScript(this.shell.pipe)],
         isTransient: true,
       });
     }
     this.terminal.show();
     this.updateOwnTerminal();
-    this.running = { ...program, exe, since: new Date() };
-    // In its own folder, as in OllyDbg, so that the program finds its files there.
+    // In its own folder, so that the program finds its files there.
     this.terminal.sendText(
-      `Set-Location -LiteralPath ${quote(dirname(exe))}; & ${quote(`.\\${basename(exe)}`)}`,
+      `Set-Location -LiteralPath ${quote(dirname(exe))}; ${command} ${quote(`.\\${basename(exe)}`)}`,
     );
+    return this.terminal;
+  }
+
+  /**
+   * Starts a program in the terminal, where it waits for OllyDbg. Returns its process id, or nothing
+   * if that is not possible.
+   */
+  private async startWaiting(exe: string): Promise<number | undefined> {
+    const { stops } = this;
+    const pid = this.isTerminalOpen() ? await this.tryTerminal(exe) : undefined;
+    return pid === undefined && this.stops === stops ? this.tryTerminal(exe) : pid;
+  }
+
+  private isTerminalOpen(): boolean {
+    return this.terminal !== undefined && !this.terminal.exitStatus;
+  }
+
+  private async tryTerminal(exe: string): Promise<number | undefined> {
+    const { stops } = this;
+    const wasOpen = this.isTerminalOpen();
+    const subscriptions: vscode.Disposable[] = [];
+    const pid = await new Promise<number | undefined>((resolve) => {
+      let timer: NodeJS.Timeout | undefined;
+      const wait = (time: number) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => resolve(undefined), time);
+      };
+      wait(wasOpen ? 5000 : 20_000);
+      this.starting = (id) => {
+        if (id === 0) {
+          // The terminal is not busy, but Windows can need a long time to start a new program.
+          wait(20_000);
+        } else {
+          resolve(id);
+        }
+        return true;
+      };
+      const terminal = this.startInTerminal(exe, 'Debug-Program');
+      subscriptions.push(
+        { dispose: () => clearTimeout(timer) },
+        vscode.window.onDidCloseTerminal((closed) => {
+          if (closed === terminal) {
+            resolve(undefined);
+          }
+        }),
+      );
+    });
+    this.starting = undefined;
+    vscode.Disposable.from(...subscriptions).dispose();
+    if (pid === undefined && this.stops === stops) {
+      // The terminal that was open can be busy with something else. Then it stays as it is.
+      this.terminal = undefined;
+    } else if (pid === undefined && !wasOpen) {
+      // The user pressed Stop. Nobody has used this terminal, and it still has a command to do.
+      this.terminal?.dispose();
+      this.terminal = undefined;
+    }
+    return pid;
   }
 
   /** Says in the terminal why the program crashed, and underlines the line that did it. */
@@ -145,21 +234,41 @@ class AssemblyRunner {
     return `The program crashed at ${basename(file)}:${line}\r\n${message}`;
   }
 
-  private async debug() {
-    const built = await this.build([nasm, alink, ollydbg], debugConsole);
+  private async debug(): Promise<void> {
+    const { stops } = this;
+    const built = await this.build([nasm, alink, ollydbg], (document, root) => {
+      const consoleWindow = debugConsole(document);
+      const isWanted = consoleWindow && debugInTerminal(document);
+      return { consoleWindow, waits: isWanted && canAttach(join(root, ollydbg)) };
+    });
     if (!built) {
       return;
     }
-    const { sources, exe, root } = built;
-    const { pid, closed } = openOllyDbg(join(root, ollydbg), exe);
+    const { sources, exe, root, plain } = built;
+    const isWanted = () => this.stops === stops;
+    const running = plain && isWanted() ? await this.startWaiting(exe) : undefined;
+    if (!isWanted()) {
+      await stopProgram(exe);
+      return this.cleanUp(sources, plain);
+    }
+    if (plain && running === undefined) {
+      await stopProgram(exe);
+      await whenFree(() => writeFile(exe, plain));
+      void vscode.window.showInformationMessage(
+        'The program could not start in the terminal, so it has its own window.',
+      );
+    }
+    const { pid, closed } = openOllyDbg(join(root, ollydbg), exe, running);
     const session = {
       pid,
+      inTerminal: running !== undefined,
       closed: closed
         .catch((error: Error) => {
           void vscode.window.showErrorMessage(`OllyDbg could not start: ${error.message}`);
         })
-        .then(() => this.deleteFiles(sources, ['lst', 'obj']))
-        .then(() => this.deleteFiles(sources.slice(0, 1), ['exe']))
+        // Windows ends the program too, unless OllyDbg did not have it yet.
+        .then(() => (running === undefined ? undefined : stopProgram(exe, 1000)))
+        .then(() => this.cleanUp(sources, plain))
         .then(async () => {
           if (this.debugger === session) {
             this.debugger = undefined;
@@ -172,13 +281,24 @@ class AssemblyRunner {
   }
 
   private async stop() {
+    await this.closeDebugger();
+    await Promise.all([...this.programs].map((exe) => stopProgram(exe)));
+  }
+
+  private async closeDebugger() {
     if (this.debugger?.pid !== undefined) {
       const { pid, closed } = this.debugger;
       await stopTree(pid);
       // An OllyDbg that runs as administrator cannot be stopped from here, so do not wait forever.
       await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5000))]);
     }
-    await Promise.all([...this.programs].map(stopProgram));
+  }
+
+  /** VS Code closes or reloads. The terminal goes away, and with it the program that is in it. */
+  async end() {
+    if (this.debugger?.inTerminal) {
+      await this.closeDebugger();
+    }
   }
 
   /** Runs one build at a time. A second key press while one is going does nothing. */
@@ -197,8 +317,13 @@ class AssemblyRunner {
   /** Saves and builds the open file. Returns undefined if there is nothing to start. */
   private async build(
     needed: string[],
-    hasConsole: (document: vscode.TextDocument) => boolean,
-  ): Promise<{ sources: string[]; exe: string; root: string; program: Program } | undefined> {
+    choose: (
+      document: vscode.TextDocument,
+      root: string,
+    ) => { consoleWindow: boolean; waits?: boolean },
+  ): Promise<
+    { sources: string[]; exe: string; root: string; program: Program; plain?: Buffer } | undefined
+  > {
     const document = await savedDocument();
     const root = document && (await this.tools.get(document.uri, needed));
     if (!root) {
@@ -210,16 +335,16 @@ class AssemblyRunner {
     await this.context.workspaceState.update('programs', [...this.programs]);
     await this.stop();
     try {
-      const consoleWindow = hasConsole(document);
       const saveOthers = () => saveFolder(dirname(document.fileName));
-      const result = await build(document.fileName, root, { consoleWindow, saveOthers });
+      const options = { ...choose(document, root), saveOthers };
+      const result = await build(document.fileName, root, options);
       this.report(result);
-      const { program, sources } = result;
+      const { program, sources, plain } = result;
       if (!program) {
         await this.deleteFiles(sources, ['lst', 'obj']);
         return undefined;
       }
-      return { sources, exe, root, program };
+      return { sources, exe, root, program, plain };
     } catch (error) {
       void vscode.window.showErrorMessage(`The build could not start: ${String(error)}`);
       return undefined;
@@ -251,6 +376,20 @@ class AssemblyRunner {
           ? `The tools in ${used} are used now.`
           : `The folder is saved, but this window has its own setting: the tools in ${used}.`,
       );
+    }
+  }
+
+  /** Deletes the files of a program that was debugged. If it stays, it is the one without the wait. */
+  private async cleanUp(sources: string[], plain?: Buffer) {
+    await this.deleteFiles(sources, ['lst', 'obj']);
+    await this.deleteFiles(sources.slice(0, 1), ['exe']);
+    const { exe } = outputFiles(sources[0]);
+    if (plain && existsSync(exe)) {
+      try {
+        await whenFree(() => writeFile(exe, plain));
+      } catch (error) {
+        this.output.appendLine(`Could not write ${exe}: ${String(error)}`);
+      }
     }
   }
 

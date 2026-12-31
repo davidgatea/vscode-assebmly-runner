@@ -44,7 +44,7 @@ function findFile(name: string, source: string): string {
 
 /** What ALINK prints even when all is well. */
 const alinkProgress =
-  /^(ALINK v|All Rights Reserved|Loading file|matched (Externs|ComDefs)|Generating PE file|Warning, |$)/;
+  /^(ALINK v|All Rights Reserved|Loading file|matched (Externs|ComDefs)|Generating (map|PE) file|Warning, |$)/;
 
 /**
  * Explains why ALINK failed. ALINK prints the reason between its progress lines and gives no line

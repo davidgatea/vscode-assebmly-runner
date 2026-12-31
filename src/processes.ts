@@ -63,12 +63,29 @@ export async function stopTree(pid: number): Promise<void> {
  * Stops the program at this path, if it is running. It goes by the full path because the name alone
  * can belong to something else: code.asm must not close VS Code. Windows can know the program by
  * another path to the same folder, for example without the "~1" of a short name. An OllyDbg that has
- * the program open is closed too, because it keeps the file locked.
+ * the program open is closed too, because it keeps the file locked. With `patience`, in ms, the
+ * program gets some time to end by itself.
  */
-export async function stopProgram(exe: string): Promise<void> {
-  if (!(await isRunning(exe))) {
-    return;
+export async function stopProgram(exe: string, patience = 0): Promise<void> {
+  const end = Date.now() + patience;
+  // While an antivirus program looks at a new program, its file is locked but nothing runs yet. So
+  // one look is not enough. It ends, because nobody can stop a program of an administrator.
+  for (
+    let lock = await findLock(exe);
+    lock && Date.now() < end + 5000;
+    lock = await findLock(exe)
+  ) {
+    if (Date.now() >= end) {
+      await forceStop(exe);
+      if (lock !== 'EBUSY') {
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+async function forceStop(exe: string): Promise<void> {
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     $files = New-Object -ComObject Scripting.FileSystemObject
@@ -78,8 +95,11 @@ export async function stopProgram(exe: string): Promise<void> {
       $_.Name -eq [IO.Path]::GetFileName($env:ASM_RUNNER_EXE) -and
       ($_.ExecutablePath -in $paths -or (Get-ShortPath $_.ExecutablePath) -in $paths)
     }
-    $debuggers = Get-Process -Id $programs.ParentProcessId | Where-Object Name -eq 'ollydbg'
-    $ids = @($debuggers.Id) + @($programs.ProcessId) | Where-Object { $_ }
+    $debuggers = Get-CimInstance Win32_Process -Filter "Name = 'ollydbg.exe'" | Where-Object {
+      $_.ProcessId -in $programs.ParentProcessId -or
+      ($_.CommandLine -match '-p (\\d+)$' -and $Matches[1] -in $programs.ProcessId)
+    }
+    $ids = @($debuggers.ProcessId) + @($programs.ProcessId) | Where-Object { $_ }
     Stop-Process -Force -Id $ids
     Wait-Process -Timeout 5 -Id $ids`;
   // The program can end, and its file go away, at any moment.
@@ -122,18 +142,27 @@ function unescapeXml(text: string): string {
   return text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => signs[name]);
 }
 
-/** Opens a program in OllyDbg. `closed` is done when the user or `stopTree` closes OllyDbg. */
-export function openOllyDbg(ollydbg: string, exe: string): { pid?: number; closed: Promise<void> } {
+/**
+ * Opens a program in OllyDbg, or the process with this id if the program runs already. `closed` is
+ * done when the user or `stopTree` closes OllyDbg.
+ */
+export function openOllyDbg(
+  ollydbg: string,
+  exe: string,
+  running?: number,
+): { pid?: number; closed: Promise<void> } {
   const cwd = dirname(exe);
+  const args = running === undefined ? [exe] : ['-p', String(running)];
   // Detached, so that OllyDbg stays open when VS Code reloads.
-  const child = spawn(ollydbg, [exe], { cwd, detached: true, stdio: 'ignore' });
+  const child = spawn(ollydbg, args, { cwd, detached: true, stdio: 'ignore' });
   child.unref();
   const closed = new Promise<void>((resolve, reject) => {
     child.once('exit', () => resolve());
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'EACCES') {
         // OllyDbg is set to run as administrator. Only the shell can ask the user for permission.
-        exec(`"${ollydbg}" "${exe}"`, { cwd }, () => resolve());
+        const target = running === undefined ? `"${exe}"` : args.join(' ');
+        exec(`"${ollydbg}" ${target}`, { cwd }, () => resolve());
       } else {
         reject(error);
       }
@@ -142,12 +171,13 @@ export function openOllyDbg(ollydbg: string, exe: string): { pid?: number; close
   return { pid: child.pid, closed };
 }
 
-/** Windows does not let anyone write to the .exe file of a running program. */
-async function isRunning(exe: string): Promise<boolean> {
+/** Why this file cannot be written: "EBUSY" if a program has it, something else if it is read-only. */
+async function findLock(exe: string): Promise<string | undefined> {
   try {
     await (await open(exe, 'r+')).close();
-    return false;
+    return undefined;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    const { code } = error as NodeJS.ErrnoException;
+    return code === 'ENOENT' ? undefined : code;
   }
 }

@@ -89,7 +89,7 @@ NASM ignores this line, so the program still works everywhere else. The **Output
 
 ## Debugging
 
-`F5` opens OllyDbg and a black console window. The program is paused at `start:`.
+`F5` opens OllyDbg, with the program paused at `start:`. The program itself is in the terminal of VS Code, so put the two windows next to each other.
 
 | Key in OllyDbg | What it does                                      |
 | -------------- | ------------------------------------------------- |
@@ -98,7 +98,13 @@ NASM ignores this line, so the program still works everywhere else. The **Output
 | `F2`           | Adds or removes a breakpoint on the selected line |
 | `F9`           | Runs the program until a breakpoint or the end    |
 
-`printf` and `scanf` use the console window, not OllyDbg. When the program waits for input, click the console window, type the value and press `Enter`.
+`printf` and `scanf` use the terminal, not OllyDbg. When the program waits for input, click the terminal, type the value and press `Enter`.
+
+To start again, press `F5` in VS Code. If you restart the program inside OllyDbg instead, it gets a window of its own, and you press `F9` once to reach `start:`.
+
+If you want a separate window every time, turn off `asm.debugInTerminal`. OllyDbg 1 always uses one. In the terminal, debugging ends when you close or reload VS Code. With a separate window, it goes on.
+
+To keep the program in the terminal, the extension adds a few instructions after your code. They wait for OllyDbg before `start:`. Programs that you run with `F6` do not have them, and neither does the `.exe` file that stays if you choose to keep it.
 
 ## Help on hover
 
@@ -147,12 +153,13 @@ To fix one, click the red line and press `Ctrl+.`, or click the lightbulb. If th
 
 ## Settings
 
-| Setting            | Default | What it does                                                                       |
-| ------------------ | ------- | ---------------------------------------------------------------------------------- |
-| `asm.toolsFolder`  |         | The folder with your own tools. Leave it empty to use the ones that were installed |
-| `asm.debugConsole` | `true`  | Gives the program a console window while you debug                                 |
-| `asm.keysAndMenu`  | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu                                 |
-| `asm.keepFiles`    | `[]`    | The build files to keep: `"exe"`, `"obj"`, `"lst"`. The others are deleted         |
+| Setting               | Default | What it does                                                                       |
+| --------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `asm.toolsFolder`     |         | The folder with your own tools. Leave it empty to use the ones that were installed |
+| `asm.debugInTerminal` | `true`  | Debugs in the terminal of VS Code. Turn it off to use a separate window            |
+| `asm.debugConsole`    | `true`  | Lets the program read input and show output while you debug                        |
+| `asm.keysAndMenu`     | `true`  | Turns on `F5`, `F6`, `F7` and the right-click menu                                 |
+| `asm.keepFiles`       | `[]`    | The build files to keep: `"exe"`, `"obj"`, `"lst"`. The others are deleted         |
 
 The names from before 0.6.0, such as `asm.executablePath`, still work. If you use both, the new one counts. The exception is `asm.showRunCommandInEditorContextMenu`: while it is `false`, the keys and the menu stay off.
 

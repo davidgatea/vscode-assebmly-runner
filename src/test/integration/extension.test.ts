@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { toolsZip } from '../../setup';
+import { press, waitUntilAt } from '../debugging';
 
 const folder = vscode.workspace.workspaceFolders?.[0].uri.fsPath ?? '';
 
@@ -467,7 +476,7 @@ describe('Assembly Runner', () => {
     const exe = join(folder, 'double.exe');
     await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    assert.equal(countOllyDbg('double.exe'), 1);
+    assert.equal(findDebugged('double.exe').length, 1);
     await vscode.commands.executeCommand('asm.stop');
     await waitFor('the .exe to be deleted', () => !existsSync(exe));
   });
@@ -509,6 +518,11 @@ describe('Assembly Runner', () => {
       for (const [name, kept] of Object.entries({ exe: true, obj: true, lst: false })) {
         assert.equal(existsSync(join(folder, `kept.${name}`)), kept, name);
       }
+      await open('ends.asm', program('  nop'));
+      await vscode.commands.executeCommand('asm.debug');
+      await vscode.commands.executeCommand('asm.stop');
+      // The program that stays does not wait for OllyDbg.
+      execFileSync(join(folder, 'ends.exe'), { timeout: 5000 });
     } finally {
       for (const name of ['showTerminalInDebugMode', 'debugConsole', 'keepFiles']) {
         await set(name, undefined);
@@ -722,6 +736,198 @@ start:
     }
   });
 
+  it('keeps the input and the output in the terminal while OllyDbg has the program', async () => {
+    const text = program(
+      `  push dword n
+  push dword number
+  call [scanf]
+  shl dword [n], 1
+  push dword mode
+  push dword name
+  call [fopen]
+  push dword [n]
+  push dword number
+  push eax
+  call [fprintf]`,
+    )
+      .replace('extern exit', 'extern exit, scanf, fopen, fprintf')
+      .replace(
+        'segment code',
+        `import scanf msvcrt.dll
+import fopen msvcrt.dll
+import fprintf msvcrt.dll
+  n dd 0
+  number db "%d", 0
+  mode db "w", 0
+  name db "double.txt", 0
+segment code`,
+      );
+    await open('typed.asm', text);
+    await vscode.commands.executeCommand('asm.debug');
+    assert.deepEqual(problemsOf('typed.asm'), []);
+    const [debugged] = findDebugged('typed.exe');
+    assert.ok(debugged.program, 'OllyDbg started the program itself');
+    await waitUntilAt(debugged.program);
+    await press(debugged.ollydbg, 'F9');
+    const terminals = vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    assert.equal(terminals.length, 1);
+    terminals[0].sendText('21');
+    const answer = join(folder, 'double.txt');
+    await waitFor('the program to end', () => existsSync(answer) && statSync(answer).size > 0);
+    assert.equal(readFileSync(answer, 'utf8'), '42');
+    // The terminal is free again after Stop.
+    await vscode.commands.executeCommand('asm.stop');
+    await waitFor('the .exe to be deleted', () => !existsSync(join(folder, 'typed.exe')));
+    terminals[0].sendText("Set-Content free.txt 'yes'");
+    await waitFor('the terminal', () => existsSync(join(folder, 'free.txt')));
+  });
+
+  it('gives the program its own window if the setting says so', async () => {
+    const settings = vscode.workspace.getConfiguration('asm');
+    await settings.update('debugInTerminal', false, vscode.ConfigurationTarget.Global);
+    try {
+      await open('window.asm', waiting);
+      await vscode.commands.executeCommand('asm.debug');
+      assert.deepEqual(
+        findDebugged('window.exe').map(({ program }) => program),
+        [undefined],
+      );
+      assert.ok(hasConsole(join(folder, 'window.exe')));
+    } finally {
+      await vscode.commands.executeCommand('asm.stop');
+      await settings.update('debugInTerminal', undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
+  it('gives the program its own window when the terminal cannot start it', async () => {
+    await closeTerminals();
+    const { createTerminal } = vscode.window;
+    const restore = replace(vscode.window, {
+      createTerminal: (options: vscode.TerminalOptions) =>
+        createTerminal({ ...options, shellArgs: ['-NoProfile', '-Command', 'exit 1'] }),
+    });
+    try {
+      await open('alone.asm', waiting);
+      const debugging = vscode.commands.executeCommand('asm.debug');
+      await waitFor('the build', () => existsSync(join(folder, 'alone.exe')));
+      // It must stay with the file that was in front before.
+      await open('front.asm', waiting);
+      await debugging;
+      assert.deepEqual(
+        findDebugged('alone.exe').map(({ program }) => program),
+        [undefined],
+      );
+      assert.equal(existsSync(join(folder, 'front.exe')), false);
+      await vscode.commands.executeCommand('asm.stop');
+      await waitFor('the .exe to be deleted', () => !existsSync(join(folder, 'alone.exe')));
+      assert.equal(existsSync(join(folder, 'alone.obj')), false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('uses a new terminal when the first one is busy with something else', async () => {
+    await open('busy.asm', program('  nop'));
+    await vscode.commands.executeCommand('asm.run');
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const [first] = find();
+    first.sendText('cmd /k echo ready');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await vscode.commands.executeCommand('asm.debug');
+    const [debugged] = findDebugged('busy.exe');
+    assert.ok(debugged.program, 'the program is not in the terminal');
+    assert.equal(first.exitStatus, undefined, 'the first terminal was closed');
+    assert.equal(find().length, 2);
+    await vscode.commands.executeCommand('asm.stop');
+    first.dispose();
+  });
+
+  it('keeps the terminal when Windows needs a long time to start the program', async () => {
+    await open('slow.asm', program('  nop'));
+    await vscode.commands.executeCommand('asm.run');
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const [terminal, ...others] = find();
+    assert.deepEqual(others, []);
+    // Like an antivirus program that looks at every new program first.
+    terminal.sendText(
+      "function New-Object($type) { if ($type -like '*StartInfo') { Start-Sleep 7 }; Microsoft.PowerShell.Utility\\New-Object $type @args }",
+    );
+    terminal.sendText("Set-Content slow.txt 'yes'");
+    await waitFor('the terminal', () => existsSync(join(folder, 'slow.txt')));
+    const start = Date.now();
+    await vscode.commands.executeCommand('asm.debug');
+    assert.ok(Date.now() - start > 7000, 'it was not slow');
+    assert.ok(findDebugged('slow.exe')[0].program, 'the program is not in the terminal');
+    assert.equal(find().length, 1);
+  });
+
+  it('starts nothing when Stop is pressed while it builds', async () => {
+    for (const command of ['asm.run', 'asm.debug']) {
+      await open('stopped.asm', waiting);
+      const exe = join(folder, 'stopped.exe');
+      const started = vscode.commands.executeCommand(command);
+      await vscode.commands.executeCommand('asm.stop');
+      await started;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.ok(!existsSync(exe) || canWrite(exe), `${command} started it`);
+      assert.deepEqual(findDebugged('stopped.exe'), []);
+      assert.equal(existsSync(join(folder, 'stopped.obj')), false);
+    }
+  });
+
+  it('opens nothing when Stop is pressed while the program starts', async () => {
+    await open('early.asm', waiting);
+    const debugging = vscode.commands.executeCommand('asm.debug');
+    const exe = join(folder, 'early.exe');
+    await waitFor('the program to start', () => existsSync(exe) && !canWrite(exe));
+    await vscode.commands.executeCommand('asm.stop');
+    await debugging;
+    await waitFor('the .exe to be deleted', () => !existsSync(exe));
+    assert.deepEqual(findDebugged('early.exe'), []);
+  });
+
+  it('uses one terminal after Stop is pressed while the program starts', async () => {
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const exe = join(folder, 'again.exe');
+    /** Presses F5, then Stop before the program runs, and then F5 again. */
+    const debugTwice = async (untilStop: () => Promise<unknown>, stays: boolean) => {
+      const debugging = vscode.commands.executeCommand('asm.debug');
+      await untilStop();
+      await vscode.commands.executeCommand('asm.stop');
+      await debugging;
+      await waitFor('the .exe to be deleted', () => !existsSync(exe));
+      assert.deepEqual(findDebugged('again.exe'), []);
+      if (stays) {
+        find()[0].sendText("Set-Content idle.txt 'yes'");
+        await waitFor('the terminal', () => existsSync(join(folder, 'idle.txt')));
+      } else {
+        await waitFor('the terminal to close', () => find().length === 0);
+      }
+      await vscode.commands.executeCommand('asm.debug');
+      assert.ok(findDebugged('again.exe')[0].program, 'the program is not in the terminal');
+      assert.equal(find().length, 1);
+    };
+    await open('again.asm', waiting);
+    await closeTerminals();
+    // PowerShell needs a moment to start in a new terminal.
+    await debugTwice(() => waitFor('the terminal', () => find().length === 1), false);
+    await vscode.commands.executeCommand('asm.stop');
+    await waitFor('the .exe to be deleted', () => !existsSync(exe));
+    // An open terminal is ready at once, so give it something to do.
+    find()[0].sendText('Start-Sleep 3');
+    await debugTwice(() => new Promise((resolve) => setTimeout(resolve, 1500)), true);
+  });
+
+  it('closes the program when OllyDbg closes', async () => {
+    await open('closed.asm', waiting);
+    await vscode.commands.executeCommand('asm.debug');
+    const [{ ollydbg, program: pid }] = findDebugged('closed.exe');
+    assert.ok(pid);
+    // Before OllyDbg has the program, nothing else would stop it.
+    process.kill(ollydbg);
+    await waitFor('the .exe to be deleted', () => !existsSync(join(folder, 'closed.exe')));
+  });
+
   it('saves and links another open file, and deletes its build files', async () => {
     const other = await open('module.asm', '');
     const text = 'bits 32\nglobal helper\nsegment code use32 class=code\nhelper:\n  ret\n';
@@ -751,7 +957,7 @@ start:
     void vscode.commands.executeCommand('asm.debug');
     const exe = join(folder, 'parts.exe');
     await waitFor('OllyDbg to load the program', () => existsSync(exe) && !canWrite(exe));
-    assert.equal(countOllyDbg('parts.exe'), 1);
+    await waitFor('OllyDbg', () => findDebugged('parts.exe').length === 1);
     await vscode.commands.executeCommand('asm.stop');
     for (const name of ['parts.exe', 'parts.obj', 'parts.lst', 'endless.obj', 'endless.lst']) {
       await waitFor(`${name} to be deleted`, () => !existsSync(join(folder, name)));
@@ -777,6 +983,13 @@ start:
   });
 });
 
+async function closeTerminals() {
+  for (const terminal of vscode.window.terminals) {
+    terminal.dispose();
+  }
+  await waitFor('the terminals to close', () => vscode.window.terminals.length === 0);
+}
+
 /** Replaces functions of an object. Returns a function that puts them back. */
 function replace(target: object, changes: Record<string, unknown>): () => void {
   const before = Object.fromEntries(
@@ -793,12 +1006,27 @@ function hasConsole(exe: string): boolean {
   return bytes.readUInt16LE(header + 92) === 3;
 }
 
-/** How many OllyDbg windows have this program open. */
-function countOllyDbg(program: string): number {
-  const script = `@(Get-CimInstance Win32_Process -Filter "Name='ollydbg.exe'" | Where-Object CommandLine -like '*${program}*').Count`;
-  return Number(
-    execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' }),
-  );
+/**
+ * Every OllyDbg that has this program open. `program` is the process id of the program if it runs in
+ * the terminal, and nothing if OllyDbg started it.
+ */
+function findDebugged(name: string): { ollydbg: number; program?: number }[] {
+  // Only in the folder of this test, because the tests can run twice at the same time.
+  const path = `*${basename(dirname(folder))}*\\${name}*`;
+  const script = `
+    $programs = Get-CimInstance Win32_Process -Filter "Name='${name}'" | Where-Object ExecutablePath -like '${path}'
+    foreach ($ollydbg in Get-CimInstance Win32_Process -Filter "Name='ollydbg.exe'") {
+      if ($ollydbg.CommandLine -like '${path}') { "$($ollydbg.ProcessId)" }
+      foreach ($program in $programs) {
+        if ($ollydbg.CommandLine -match "-p $($program.ProcessId)$") { "$($ollydbg.ProcessId) $($program.ProcessId)" }
+      }
+    }`;
+  const args = ['-NoProfile', '-Command', script];
+  return execFileSync('powershell.exe', args, { encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter((line) => /^\d/.test(line))
+    .map((line) => line.split(' ').map(Number))
+    .map(([ollydbg, program]) => ({ ollydbg, program }));
 }
 
 /** The text of every line that has an error. */

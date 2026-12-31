@@ -7,6 +7,6 @@
 | `F2` | Adds or removes a breakpoint on the selected line |
 | `F9` | Runs until a breakpoint or the end                |
 
-The program is paused at `start:`. When it waits for input, click the black console window, type the value and press `Enter`.
+The program is paused at `start:`. Put OllyDbg next to VS Code, so that you also see the terminal. When the program waits for input, click the terminal, type the value and press `Enter`.
 
 To stop, close OllyDbg or press `Ctrl+Alt+M` in VS Code.
