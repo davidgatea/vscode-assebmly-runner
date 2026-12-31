@@ -26,7 +26,8 @@ In PowerShell, the second line is `$env:ASM_TOOLS = 'C:\asm_tools'`. To try your
 | `src/problems.ts`     | Shows the errors in VS Code, with their fixes                      |
 | `src/listing.ts`      | Finds the source line of an address in the program                 |
 | `src/crashes.ts`      | Says why a program crashed                                         |
-| `src/shell.ts`        | Lets the terminal ask about a crash                                |
+| `src/shell.ts`        | Lets the terminal talk to the extension                            |
+| `src/attach.ts`       | Makes a program wait in the terminal until OllyDbg has it          |
 | `src/language.ts`     | Help on hover, `Ctrl+click` and the outline                        |
 | `src/help.ts`         | The help for registers, sizes, directives and numbers              |
 | `src/instructions.ts` | The help for instructions                                          |
@@ -51,7 +52,7 @@ Only `extension.ts`, `tools.ts`, `settings.ts`, `problems.ts` and `language.ts` 
 | `npm run test:integration` | Tries the commands in a separate copy of VS Code           |
 | `npm test`                 | Compiles, then does all of the above except the formatting |
 
-Set `VSCODE_VERSION` to `1.83.0` or `stable` to choose the VS Code version. GitHub runs the tests on both for every pull request.
+Set `VSCODE_VERSION` to `1.83.0` or `stable` to choose the VS Code version. Set `ASM_TEST_ONLY` to a part of a name, such as `OllyDbg`, to try only those commands. GitHub runs the tests on both for every pull request.
 
 ## Publishing
 

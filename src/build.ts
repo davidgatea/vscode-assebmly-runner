@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize, parse, resolve } from 'node:path';
+import { waitCode, waitEntry } from './attach';
 import { findWrongCalls, type Program } from './crashes';
 import { hasMark, type Fix } from './fixes';
 import { codeLines, isSameCode } from './listing';
@@ -39,6 +40,8 @@ export interface BuildResult {
   sources: string[];
   /** What to know about the program to explain a crash, if the build was good. */
   program?: Program;
+  /** If the program waits for a debugger, this is the .exe file without the wait. */
+  plain?: Buffer;
 }
 
 /** Tidies a folder path that was typed or pasted: no quotes and no trailing backslash. */
@@ -78,6 +81,8 @@ export async function build(
   root: string,
   options: {
     consoleWindow: boolean;
+    /** Makes the program wait for a debugger, if that is possible. */
+    waits?: boolean;
     /** Called once, before the other files in the folder are read. */
     saveOthers?: () => Promise<void>;
   },
@@ -143,18 +148,40 @@ export async function build(
   // It says where the code of every file is. A file with this name can belong to the user.
   const hasMap = !existsSync(map);
 
-  const link = () =>
+  const link = (entry = 'start', extra: string[] = []) =>
     start(alink, [
       '-oPE',
       ...(hasMap ? ['-m'] : []),
       ...(options.consoleWindow ? ['-subsys', 'console'] : []),
       '-entry',
-      'start',
+      entry,
       // Without this, ALINK links "lab.1.obj" to "lab.1" instead of "lab.1.exe".
       '-o',
       local(exe),
       ...linked.map(({ file }) => local(outputFiles(file).obj)),
+      ...extra,
     ]);
+
+  /** Links the program again, with the code that waits for a debugger. Returns the one without. */
+  const linkWaiting = async (): Promise<Buffer | undefined> => {
+    const files = ['tmp', 'obj'].map((kind) => exe.replace(/exe$/, `wait.${kind}`));
+    if (files.some(existsSync)) {
+      return undefined;
+    }
+    const plain = await readFile(exe);
+    const [code, obj] = files.map(local);
+    try {
+      await writeFile(files[0], waitCode);
+      await start(nasm, ['-fobj', code, '-o', obj]);
+      if ((await link(waitEntry, [obj])).code === 0) {
+        return plain;
+      }
+    } finally {
+      await Promise.all(files.map((file) => rm(file, { force: true, maxRetries: 10 })));
+    }
+    await writeFile(exe, plain);
+    return undefined;
+  };
 
   /** The other files in the folder that are not linked yet. */
   const readOthers = async (): Promise<Source[]> => {
@@ -202,12 +229,13 @@ export async function build(
     // Without the lines, a crash can still be explained.
     const program =
       code === 0 ? await describe().catch(() => ({ parts: linked, lines: [] })) : undefined;
+    const plain = program && options.waits ? await linkWaiting() : undefined;
     if (hasMap) {
       await rm(map, { force: true });
     }
     if (program) {
       problems.push(...findWrongCalls(program));
-      return { ...result(true), program };
+      return { ...result(true), program, plain };
     }
     const missing = unresolved(stdout);
     const advice = new Map<string, Advice>();

@@ -3,7 +3,7 @@
   "publisher": "GateaDavid",
   "displayName": "Assembly Runner",
   "description": "Syntax highlighting, running and debugging for 32-bit NASM assembly, with OllyDbg",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.83.0"
@@ -178,19 +178,26 @@
           "scope": "machine-overridable",
           "order": 1
         },
+        "asm.debugInTerminal": {
+          "type": "boolean",
+          "default": true,
+          "description": "Debug in the VS Code terminal: type the input of the program there, and see its output. Turn it off to give the program a window of its own.",
+          "scope": "resource",
+          "order": 2
+        },
         "asm.debugConsole": {
           "type": "boolean",
           "default": true,
-          "description": "Give the program a console window while you debug, so that you can type input and see the output.",
+          "markdownDescription": "Give the program a console while you debug, so that you can type input and see the output. `#asm.debugInTerminal#` chooses where it is.",
           "scope": "resource",
-          "order": 2
+          "order": 3
         },
         "asm.keysAndMenu": {
           "type": "boolean",
           "default": true,
           "description": "Use F5, F6 and F7 in assembly files, and show Run, Debug and Template in the right-click menu.",
           "scope": "resource",
-          "order": 3
+          "order": 4
         },
         "asm.keepFiles": {
           "type": "array",
@@ -211,7 +218,7 @@
           "default": [],
           "description": "The build files to keep after running or debugging. The others are deleted.",
           "scope": "resource",
-          "order": 4
+          "order": 5
         },
         "asm.executablePath": {
           "type": "string",
@@ -223,7 +230,7 @@
         "asm.showTerminalInDebugMode": {
           "type": "boolean",
           "default": true,
-          "description": "Whether the program has a console window while it is debugged.",
+          "description": "Whether the program has a console while it is debugged.",
           "scope": "resource",
           "markdownDeprecationMessage": "Use `#asm.debugConsole#` instead."
         },

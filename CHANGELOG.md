@@ -1,5 +1,9 @@
 # Change Log
 
+### 0.7.0
+
+- While you debug, the program is in the terminal of VS Code. You type its input and see its output there, as with `F6`. To give it a separate window as before, turn off `asm.debugInTerminal`.
+
 ### 0.6.0 (2026-12-31)
 
 - The extension installs NASM, ALINK and OllyDbg itself. Press `F6` and choose **Install the tools**. You can still choose a folder that you have already.

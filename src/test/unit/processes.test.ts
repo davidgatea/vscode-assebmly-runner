@@ -127,6 +127,28 @@ describe('whenFree', () => {
     rmSync(exe);
   });
 
+  it('closes an OllyDbg that was opened for a program that runs in the terminal', async () => {
+    const { exe, child } = await start('mine');
+    const other = await start('other');
+    const debuggerExe = join(folder, 'ollydbg.exe');
+    copyFileSync(process.execPath, debuggerExe);
+    const debug = (pid?: number) => {
+      const args = ['-e', 'setInterval(() => {}, 1000)', '--', '-p', String(pid)];
+      const process = spawn(debuggerExe, args, { stdio: 'ignore' });
+      started.push(process);
+      return process;
+    };
+    const mine = debug(child.pid);
+    const others = debug(other.child.pid);
+    await Promise.all([once(mine, 'spawn'), once(others, 'spawn')]);
+    const exited = once(mine, 'exit');
+    await stopProgram(exe);
+    await exited;
+    rmSync(exe);
+    assert.equal(others.exitCode, null);
+    assert.equal(other.child.exitCode, null);
+  });
+
   it('does nothing when the program is not running or does not exist', async () => {
     await stopProgram(join(folder, 'missing.exe'));
   });

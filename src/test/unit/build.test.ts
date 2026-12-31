@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -11,11 +12,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, cleanToolsPath, findTools, missingTools, outputFiles } from '../../build';
+import { build, cleanToolsPath, findTools, missingTools, ollydbg, outputFiles } from '../../build';
+import { canAttach } from '../../attach';
 import { explainCrash, isCrash } from '../../crashes';
 import { insertions } from '../../fixes';
-import { powershell, readCrash, run } from '../../processes';
+import { openOllyDbg, powershell, readCrash, run, stopTree } from '../../processes';
 import { example } from '../../template';
+import { press, waitUntilAt } from '../debugging';
 
 describe('outputFiles', () => {
   it('replaces only the last extension, whatever its length', () => {
@@ -696,6 +699,102 @@ part:
     assert.equal(ok, true);
     assert.deepEqual(built?.lines, []);
     assert.equal(readFileSync(join(folder, 'main.map'), 'utf8'), 'mine');
+  });
+
+  describe('a program that waits for a debugger', () => {
+    const waiting = { consoleWindow: true, waits: true };
+
+    /** Runs a program for a moment. Returns what it printed, and whether it ended. */
+    const start = (exe: string) => {
+      const { stdout, error } = spawnSync(exe, { timeout: 1000, encoding: 'utf8' });
+      return { stdout, ended: !error };
+    };
+
+    it('stops at "start:" when OllyDbg opens it, and then goes on as usual', async () => {
+      const source = write('main.asm', hello);
+      const { plain, program: built } = await build(source, tools, waiting);
+      const { exe } = outputFiles(source);
+      const other = write('plain.exe', '');
+      writeFileSync(other, plain ?? '');
+      assert.deepEqual(start(other), { stdout: 'Hello 42\r\n', ended: true });
+      assert.deepEqual(start(exe), { stdout: '', ended: false });
+
+      const child = spawn(exe, { stdio: ['ignore', 'pipe', 'ignore'] });
+      const output = once(child.stdout, 'data');
+      assert.ok(child.pid);
+      const { pid, closed } = openOllyDbg(join(tools, ollydbg), exe, child.pid);
+      assert.ok(pid);
+      try {
+        const first = built?.lines.find(({ text }) => text === 'push dword 42');
+        assert.ok(first);
+        await waitUntilAt(child.pid, 0x400000 + first.start);
+        assert.equal(child.stdout.readableLength, 0);
+        await press(pid, 'F8');
+        await waitUntilAt(child.pid, 0x400000 + first.end);
+        await press(pid, 'F9');
+        assert.equal(String(await output), 'Hello 42\r\n');
+      } finally {
+        await stopTree(pid);
+        await closed;
+        child.kill();
+      }
+    });
+
+    it('can have any imports, names and files of its own', async () => {
+      const none = 'bits 32\nglobal start\nsegment code use32 class=code\nstart:\n  jmp start\n';
+      const own = program('  call Sleep\n  call [IsDebuggerPresent]', 'global Sleep')
+        .replace('extern exit', 'extern IsDebuggerPresent, exit')
+        .replace('start:', 'Sleep:\n  ret\nstart:')
+        .replace('import exit', 'import IsDebuggerPresent kernel32.dll\nimport exit');
+      write(
+        'helper.asm',
+        'bits 32\nglobal helper\nsegment code use32 class=code\nhelper:\n  ret\n',
+      );
+      const parts = program('  call helper').replace('extern exit', 'extern helper, exit');
+      for (const [name, code] of Object.entries({ none, own, parts, 'lab.1': hello })) {
+        const source = write(`${name}.asm`, code);
+        const { ok, plain, problems } = await build(source, tools, waiting);
+        assert.deepEqual({ ok, problems }, { ok: true, problems: [] }, name);
+        assert.ok(plain, name);
+        assert.deepEqual(start(outputFiles(source).exe), { stdout: '', ended: false }, name);
+      }
+      assert.deepEqual(
+        readdirSync(folder).filter((name) => name.includes('wait')),
+        [],
+      );
+    });
+
+    it('starts by itself when no debugger comes', async () => {
+      const source = write('main.asm', hello);
+      await build(source, tools, waiting);
+      const { exe } = outputFiles(source);
+      const bytes = readFileSync(exe);
+      // The place where it counts to 4000. In this test, it gives up much sooner.
+      const count = bytes.indexOf(Buffer.from([0xbe, 0xa0, 0x0f, 0, 0]));
+      assert.ok(count > 0);
+      bytes.writeUInt32LE(10, count + 1);
+      writeFileSync(exe, bytes);
+      assert.deepEqual(start(exe), { stdout: 'Hello 42\r\n', ended: true });
+    });
+
+    it('is built without the wait when it would replace a file', async () => {
+      const source = write('main.asm', hello);
+      for (const name of ['main.wait.obj', 'main.wait.tmp']) {
+        const mine = write(name, 'mine');
+        const { ok, plain } = await build(source, tools, waiting);
+        assert.deepEqual({ ok, plain }, { ok: true, plain: undefined });
+        assert.deepEqual(start(outputFiles(source).exe), { stdout: 'Hello 42\r\n', ended: true });
+        assert.equal(readFileSync(mine, 'utf8'), 'mine');
+        rmSync(mine);
+      }
+    });
+  });
+
+  it('knows which OllyDbg can open a program that runs', () => {
+    assert.equal(canAttach(join(tools, ollydbg)), true);
+    // Version 1 does not have it.
+    assert.equal(canAttach(write('ollydbg.exe', 'OllyDbg v1.10')), false);
+    assert.equal(canAttach(join(folder, 'missing.exe')), false);
   });
 
   it('leaves no unexpected files behind', async () => {

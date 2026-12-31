@@ -22,7 +22,12 @@ export function toolsFolder(scope?: vscode.ConfigurationScope): string {
   return folders.find((folder) => folder) ?? '';
 }
 
-/** Whether a program has a console window while it is debugged. */
+/** Whether a program is debugged in the terminal of VS Code, and not in a window of its own. */
+export function debugInTerminal(scope?: vscode.ConfigurationScope): boolean {
+  return chosen('asm.debugInTerminal', isSwitch, scope) ?? true;
+}
+
+/** Whether a program has a console while it is debugged. */
 export function debugConsole(scope?: vscode.ConfigurationScope): boolean {
   return (
     chosen('asm.debugConsole', isSwitch, scope) ??
