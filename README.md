@@ -29,7 +29,7 @@ To write your own program, choose **File > New File... > Assembly Program**.
 
 They come from [www.cs.ubbcluj.ro](https://www.cs.ubbcluj.ro/~vancea/asc/files/ASM_tools.zip). The extension checks that the file is the one it was tested with, and keeps the tools in its own folder. Nothing else on your computer changes.
 
-If you have the tools already, or want to use another version, choose **Assembly Runner: Choose the Tools Folder...** in the Command Palette.
+If you have the tools already, choose **Assembly Runner: Choose the Tools Folder...** in the Command Palette.
 
 ## Commands
 
