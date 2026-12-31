@@ -204,8 +204,13 @@ describe('Assembly Runner', () => {
       assert.equal(document.getText().replaceAll('\r\n', '\n'), text);
       assert.equal(document.isDirty, false);
       assert.ok(existsSync(join(folder, 'saved2.exe')));
-      await vscode.window.showTextDocument(document);
-      await vscode.commands.executeCommand('undo');
+      const saved = document.getText();
+      for (let i = 0; i < 20 && document.getText() === saved; i++) {
+        // The terminal can still take the focus, and then it gets the undo.
+        await vscode.window.showTextDocument(document);
+        await vscode.commands.executeCommand('undo');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
       assert.equal(document.getText(), 'not saved old');
     });
 
