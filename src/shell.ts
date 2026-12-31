@@ -9,6 +9,8 @@ const unexplained = 'The program crashed.';
  * it always does. An exit code is an [int], so a [long] is one that was explained before.
  *
  * `Debug-Program` starts a program that waits for a debugger, and tells the extension its process id.
+ * If it cannot start it, for example because PowerShell is restricted on this computer, it closes the
+ * terminal, so that the extension knows at once.
  *
  * There are no double quotes in it, because they can get lost on the way.
  */
@@ -28,15 +30,21 @@ function Send-ToExtension($line) {
 }
 function Debug-Program($path) {
   $folder = (Get-Location).ProviderPath
-  $start = New-Object Diagnostics.ProcessStartInfo ([IO.Path]::Combine($folder, $path))
-  $start.WorkingDirectory = $folder
-  $start.UseShellExecute = $false
+  $file = Join-Path $folder $path
+  if (-not (Test-Path -LiteralPath $file)) { return }
   Write-Host 'The program is open in OllyDbg. Type its input here.' -ForegroundColor DarkGray
-  $program = [Diagnostics.Process]::Start($start)
   try {
-    $null = Send-ToExtension ('debug ' + $program.Id)
+    $start = New-Object Diagnostics.ProcessStartInfo $file
+    $start.WorkingDirectory = $folder
+    $start.UseShellExecute = $false
+    $program = [Diagnostics.Process]::Start($start)
   } catch {
-    $program.Kill()
+    exit
+  }
+  $answer = ''
+  try { $answer = Send-ToExtension ('debug ' + $program.Id) } catch { }
+  if ($answer -ne 'yes') {
+    try { $program.Kill() } catch { }
   }
   $program.WaitForExit()
 }
@@ -58,11 +66,11 @@ function prompt {
 /**
  * Waits for the terminal. When it asks about an exit code, the answer is the text to show; an empty
  * text means that it was not a crash. When it says that a program waits for the debugger, `debug`
- * gets the process id.
+ * gets the process id and returns whether that program is still wanted.
  */
 export function listenToShell(
   explain: (code: number) => Promise<string>,
-  debug: (pid: number) => void,
+  debug: (pid: number) => boolean,
 ): { pipe: string; close: () => void } {
   const pipe = `assembly-runner-${randomUUID()}`;
   const server = createServer((socket) => {
@@ -71,8 +79,7 @@ export function listenToShell(
     socket.once('data', (data) => {
       const [, pid] = /^debug (\d+)/.exec(data.toString()) ?? [];
       if (pid) {
-        debug(Number(pid));
-        socket.end();
+        socket.end(debug(Number(pid)) ? 'yes' : 'no');
         return;
       }
       // Windows counts from 0 to 0xffffffff, and PowerShell from -0x80000000.

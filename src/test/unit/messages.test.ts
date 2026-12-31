@@ -123,7 +123,11 @@ describe('parseAlink', () => {
   });
 
   it('says why the .exe could not be written', () => {
-    const output = alink('Generating PE file C:\\a\\b.exe', 'Error writing to file C:\\a\\b.exe');
+    const output = alink(
+      'Generating map file C:\\a\\b.map',
+      'Generating PE file C:\\a\\b.exe',
+      'Error writing to file C:\\a\\b.exe',
+    );
     const problems = parseAlink(output, sources);
     assert.equal(problems.length, 1);
     assert.match(problems[0].message, /Error writing to file C:\\a\\b\.exe/);

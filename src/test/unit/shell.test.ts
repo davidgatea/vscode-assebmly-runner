@@ -78,7 +78,10 @@ cmd /c 'exit -1073741819'; prompt; $LASTEXITCODE; prompt`;
     const explained: number[] = [];
     const { pipe, close } = listenToShell(
       (code) => Promise.resolve(String(explained.push(code))),
-      (pid) => (id = pid),
+      (pid) => {
+        id = pid;
+        return true;
+      },
     );
     const env = {
       ...process.env,
@@ -102,12 +105,43 @@ Set-Location -LiteralPath $env:LAB; Debug-Program '.\\main.exe'; 'after'`;
     }
   });
 
-  it('does not leave a program waiting when nobody can debug it', async () => {
-    const { pipe, close } = listenToShell(() => Promise.resolve(''), unexpected);
-    close();
-    const script = `${shellScript(pipe)}\nDebug-Program $env:SystemRoot\\System32\\cmd.exe; 'after'`;
-    const { stdout } = await run(powershell, ['-NoProfile', '-Command', script], tmpdir());
-    assert.match(stdout, /after\r?\n$/);
+  /** What the terminal shows when it debugs a program that never ends, and is not wanted anymore. */
+  async function refuse(before: string, path = '.\\System32\\cmd.exe') {
+    let asked = 0;
+    const { pipe, close } = listenToShell(
+      () => Promise.resolve(''),
+      () => {
+        asked++;
+        return false;
+      },
+    );
+    if (before === 'close') {
+      close();
+    }
+    const script = `
+      Set-Location $env:SystemRoot
+      ${before === 'close' ? '' : before}
+      ${shellScript(pipe)}
+      Debug-Program ${path}; 'after'`;
+    try {
+      const { stdout } = await run(powershell, ['-NoProfile', '-Command', script], tmpdir());
+      return { asked, goesOn: /after\r?\n$/.test(stdout) };
+    } finally {
+      close();
+    }
+  }
+
+  it('does not leave a program waiting when nobody debugs it', async () => {
+    assert.deepEqual(await refuse(''), { asked: 1, goesOn: true });
+    assert.deepEqual(await refuse('close'), { asked: 0, goesOn: true });
+    // Stop deleted the program before the terminal came to it.
+    assert.deepEqual(await refuse('', '.\\missing.exe'), { asked: 0, goesOn: true });
+  });
+
+  it('closes at once when it cannot start the program, so that nobody waits for it', async () => {
+    const restricted = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'";
+    assert.deepEqual(await refuse(restricted), { asked: 0, goesOn: false });
+    assert.deepEqual(await refuse('', '.\\win.ini'), { asked: 0, goesOn: false });
   });
 
   it('gets a script without double quotes, which can get lost on the way', () => {

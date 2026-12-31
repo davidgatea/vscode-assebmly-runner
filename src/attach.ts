@@ -7,7 +7,10 @@ import { readFileSync } from 'node:fs';
  *
  * It sets the trap flag, so the processor stops after the next instruction, which is the jump.
  * Everything else is as if the program just started. If no debugger comes for about a minute, the
- * program starts by itself. The names are long because they must not be in the program too.
+ * program starts by itself.
+ *
+ * It has a segment of its own, and starts with an instruction that crashes: a program that goes past
+ * its last line must not come here. The names are long because they must not be in the program too.
  */
 export const waitEntry = 'asm_runner_wait';
 export const waitCode = `bits 32
@@ -15,7 +18,8 @@ global ${waitEntry}
 extern start, asm_runner_sleep, asm_runner_debugged
 import asm_runner_sleep kernel32.dll Sleep
 import asm_runner_debugged kernel32.dll IsDebuggerPresent
-segment code use32 class=code
+segment asm_runner_segment use32 class=code
+  ud2
 ${waitEntry}:
   pushfd
   pushad

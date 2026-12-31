@@ -3,6 +3,8 @@
 ### 0.7.0
 
 - While you debug, the program is in the terminal of VS Code. You type its input and see its output there, as with `F6`. To give it a separate window as before, turn off `asm.debugInTerminal`.
+- Stop also works while the program is still being built.
+- When the `.exe` file cannot be replaced because the program is still open, the message says so again.
 
 ### 0.6.0 (2026-12-31)
 

@@ -808,14 +808,51 @@ segment code`,
     });
     try {
       await open('alone.asm', waiting);
-      await vscode.commands.executeCommand('asm.debug');
+      const debugging = vscode.commands.executeCommand('asm.debug');
+      await waitFor('the build', () => existsSync(join(folder, 'alone.exe')));
+      // It must stay with the file that was in front before.
+      await open('front.asm', waiting);
+      await debugging;
       assert.deepEqual(
         findDebugged('alone.exe').map(({ program }) => program),
         [undefined],
       );
+      assert.equal(existsSync(join(folder, 'front.exe')), false);
+      await vscode.commands.executeCommand('asm.stop');
+      await waitFor('the .exe to be deleted', () => !existsSync(join(folder, 'alone.exe')));
+      assert.equal(existsSync(join(folder, 'alone.obj')), false);
     } finally {
       restore();
+    }
+  });
+
+  it('uses a new terminal when the first one is busy with something else', async () => {
+    await open('busy.asm', program('  nop'));
+    await vscode.commands.executeCommand('asm.run');
+    const find = () => vscode.window.terminals.filter(({ name }) => name === 'Assembly');
+    const [first] = find();
+    first.sendText('cmd /k echo ready');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await vscode.commands.executeCommand('asm.debug');
+    const [debugged] = findDebugged('busy.exe');
+    assert.ok(debugged.program, 'the program is not in the terminal');
+    assert.equal(first.exitStatus, undefined, 'the first terminal was closed');
+    assert.equal(find().length, 2);
+    await vscode.commands.executeCommand('asm.stop');
+    first.dispose();
+  });
+
+  it('starts nothing when Stop is pressed while it builds', async () => {
+    for (const command of ['asm.run', 'asm.debug']) {
+      await open('stopped.asm', waiting);
+      const exe = join(folder, 'stopped.exe');
+      const started = vscode.commands.executeCommand(command);
       await vscode.commands.executeCommand('asm.stop');
+      await started;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.ok(!existsSync(exe) || canWrite(exe), `${command} started it`);
+      assert.deepEqual(findDebugged('stopped.exe'), []);
+      assert.equal(existsSync(join(folder, 'stopped.obj')), false);
     }
   });
 

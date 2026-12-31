@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { build, cleanToolsPath, findTools, missingTools, ollydbg, outputFiles } from '../../build';
 import { canAttach } from '../../attach';
 import { explainCrash, isCrash } from '../../crashes';
@@ -710,6 +711,24 @@ part:
       return { stdout, ended: !error };
     };
 
+    /** Starts a program, and opens it in OllyDbg while it waits. */
+    const debug = async (
+      exe: string,
+      task: (program: number, debuggerId: number, output: Readable) => Promise<void>,
+    ) => {
+      const child = spawn(exe, { stdio: ['ignore', 'pipe', 'ignore'] });
+      assert.ok(child.pid);
+      const { pid, closed } = openOllyDbg(join(tools, ollydbg), exe, child.pid);
+      assert.ok(pid);
+      try {
+        await task(child.pid, pid, child.stdout);
+      } finally {
+        await stopTree(pid);
+        await closed;
+        child.kill();
+      }
+    };
+
     it('stops at "start:" when OllyDbg opens it, and then goes on as usual', async () => {
       const source = write('main.asm', hello);
       const { plain, program: built } = await build(source, tools, waiting);
@@ -719,24 +738,31 @@ part:
       assert.deepEqual(start(other), { stdout: 'Hello 42\r\n', ended: true });
       assert.deepEqual(start(exe), { stdout: '', ended: false });
 
-      const child = spawn(exe, { stdio: ['ignore', 'pipe', 'ignore'] });
-      const output = once(child.stdout, 'data');
-      assert.ok(child.pid);
-      const { pid, closed } = openOllyDbg(join(tools, ollydbg), exe, child.pid);
-      assert.ok(pid);
-      try {
+      await debug(exe, async (program, debuggerId, output) => {
         const first = built?.lines.find(({ text }) => text === 'push dword 42');
         assert.ok(first);
-        await waitUntilAt(child.pid, 0x400000 + first.start);
-        assert.equal(child.stdout.readableLength, 0);
-        await press(pid, 'F8');
-        await waitUntilAt(child.pid, 0x400000 + first.end);
-        await press(pid, 'F9');
-        assert.equal(String(await output), 'Hello 42\r\n');
-      } finally {
-        await stopTree(pid);
-        await closed;
-        child.kill();
+        await waitUntilAt(program, 0x400000 + first.start);
+        assert.equal(output.readableLength, 0);
+        await press(debuggerId, 'F8');
+        await waitUntilAt(program, 0x400000 + first.end);
+        const printed = once(output, 'data');
+        await press(debuggerId, 'F9');
+        assert.equal(String(await printed), 'Hello 42\r\n');
+      });
+    });
+
+    it('crashes after its last line as usual, and does not start again', async () => {
+      for (const segment of ['segment code use32 class=code', 'segment code', 'segment .text']) {
+        const text = `bits 32\nglobal start\n${segment}\nstart:\n  xor eax, eax\n`;
+        const source = write('main.asm', text);
+        const { program: built } = await build(source, tools, waiting);
+        const last = built?.lines.at(-1);
+        assert.ok(last);
+        await debug(outputFiles(source).exe, async (program, debuggerId) => {
+          await waitUntilAt(program, 0x400000 + last.start);
+          await press(debuggerId, 'F9');
+          await waitUntilAt(program, 0x400000 + last.end);
+        });
       }
     });
 

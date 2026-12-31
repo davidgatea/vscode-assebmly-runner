@@ -102,7 +102,7 @@ NASM ignores this line, so the program still works everywhere else. The **Output
 
 To start again, press `F5` in VS Code. If you restart the program inside OllyDbg instead, it gets a window of its own, and you press `F9` once to reach `start:`.
 
-If you want a separate window every time, turn off `asm.debugInTerminal`. OllyDbg 1 always uses one.
+If you want a separate window every time, turn off `asm.debugInTerminal`. OllyDbg 1 always uses one. In the terminal, debugging ends when you close or reload VS Code. With a separate window, it goes on.
 
 To keep the program in the terminal, the extension adds a few instructions after your code. They wait for OllyDbg before `start:`. Programs that you run with `F6` do not have them, and neither does the `.exe` file that stays if you choose to keep it.
 
