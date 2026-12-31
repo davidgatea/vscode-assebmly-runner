@@ -33,10 +33,13 @@ describe('whenFree', () => {
   const fail = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
 
   it('tries again while another program holds the file', async () => {
-    let tries = 0;
-    const result = await whenFree(() => (++tries < 4 ? fail('EBUSY') : Promise.resolve('done')));
-    assert.equal(result, 'done');
-    assert.equal(tries, 4);
+    // Windows has more than one error for it.
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+      let tries = 0;
+      const result = await whenFree(() => (++tries < 4 ? fail(code) : Promise.resolve('done')));
+      assert.equal(result, 'done');
+      assert.equal(tries, 4);
+    }
   });
 
   it('gives up at once when waiting does not help, and else after a while', async () => {
@@ -49,6 +52,17 @@ describe('whenFree', () => {
     await assert.rejects(
       whenFree(() => fail('EBUSY')),
       /EBUSY/,
+    );
+  });
+
+  it('can wait longer, and stops waiting when it is cancelled', async () => {
+    const start = Date.now();
+    const later = () => (Date.now() - start < 1500 ? fail('EPERM') : Promise.resolve('done'));
+    assert.equal(await whenFree(later, { wait: 5000 }), 'done');
+    const signal = AbortSignal.timeout(200);
+    await assert.rejects(
+      whenFree(() => fail('EPERM'), { wait: 5000, signal }),
+      { name: 'TimeoutError' },
     );
   });
 });

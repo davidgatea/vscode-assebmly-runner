@@ -5,5 +5,8 @@
 !CHANGELOG.md
 !LICENSE
 !images/logo.png
+!images/run.png
+!images/errors.png
+!walkthrough/*.md
 !syntaxes/*.json
 !out/*.js

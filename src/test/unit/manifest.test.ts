@@ -8,6 +8,12 @@ interface Contribution {
   key?: string;
 }
 
+interface Step {
+  id: string;
+  description: string;
+  media: { image?: string; markdown?: string };
+}
+
 interface Manifest {
   activationEvents?: string[];
   main: string;
@@ -18,8 +24,11 @@ interface Manifest {
     commands: { command: string }[];
     keybindings: Contribution[];
     menus: Record<string, Contribution[]>;
-    configuration: { properties: Record<string, unknown> };
+    configuration: {
+      properties: Record<string, { markdownDeprecationMessage?: string }>;
+    };
     configurationDefaults?: Record<string, unknown>;
+    walkthroughs: { steps: Step[] }[];
   };
 }
 
@@ -27,6 +36,7 @@ const root = join(__dirname, '../../..');
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Manifest;
 const { commands, keybindings, menus, configuration, configurationDefaults } = manifest.contributes;
 const menuItems = Object.values(menus).flat();
+const steps = manifest.contributes.walkthroughs.flatMap((walkthrough) => walkthrough.steps);
 
 /** The file extensions a `when` clause accepts, or undefined if it accepts every file. */
 function extensionPattern(when = ''): RegExp | undefined {
@@ -74,10 +84,42 @@ describe('package.json', () => {
     }
   });
 
+  it('takes over F5 and F6 in a new file only when its language is NASM', () => {
+    for (const key of ['f5', 'f6']) {
+      const [{ when = '' }] = keybindings.filter((item) => item.key === key);
+      const [, untitled] = when.split(' || ');
+      assert.match(untitled, /resourceScheme == untitled && resourceLangId == nasm32/, key);
+    }
+  });
+
+  it('turns every key and menu item off with one setting, also with its old name', () => {
+    const items = [...keybindings, ...menus['editor/context']];
+    for (const { key, command, when = '' } of items.filter((item) => item.command !== 'asm.stop')) {
+      for (const part of when.split(' || ')) {
+        assert.match(part, /config\.asm\.keysAndMenu\b/, `${key} ${command}`);
+        assert.match(part, /config\.asm\.showRunCommandInEditorContextMenu\b/, `${key} ${command}`);
+      }
+    }
+  });
+
   it('only refers to commands that exist', () => {
     const known = commands.map((item) => item.command);
-    for (const item of [...keybindings, ...menuItems]) {
+    const links = steps.flatMap(({ description }) =>
+      [...description.matchAll(/\(command:([\w.]+)\)/g)].map(([, command]) => ({ command })),
+    );
+    assert.ok(links.length >= 4);
+    for (const item of [...keybindings, ...menuItems, ...links]) {
       assert.ok(known.includes(item.command), item.command);
+    }
+  });
+
+  it('says for every old setting what replaces it', () => {
+    const { properties } = configuration;
+    const old = Object.values(properties).flatMap((item) => item.markdownDeprecationMessage ?? []);
+    assert.equal(old.length, 6);
+    for (const message of old) {
+      const name = /`#(.+?)#`/.exec(message)?.[1] ?? '';
+      assert.ok(name in properties && !properties[name].markdownDeprecationMessage, message);
     }
   });
 
@@ -99,6 +141,7 @@ describe('package.json', () => {
       manifest.icon,
       languages[0].configuration,
       grammars[0].path,
+      ...steps.map(({ media }) => media.image ?? media.markdown ?? ''),
     ]) {
       const path = file.replace(/^\.\//, '');
       assert.ok(existsSync(join(root, path)), path);
